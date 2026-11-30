@@ -167,31 +167,40 @@ namespace ZenWriteDesktop
         public static ContentIntelligenceProfile Analyze(WhatsAppContextSnapshot snap)
         {
             var profile = new ContentIntelligenceProfile();
-            string incoming = (snap.UnansweredIncomingBurst ?? "").Trim();
-            if (string.IsNullOrEmpty(incoming))
-                incoming = (snap.LatestIncomingSummary ?? "").Trim();
-            string draft = (snap.DraftText ?? "").Trim();
-            string combined = (incoming + " " + draft).Trim();
+            try
+            {
+                if (snap == null) return profile;
 
-            // 1. Recommended primary action based on live state
-            profile.RecommendedAction = !string.IsNullOrEmpty(draft) ? "improve" : "write-reply";
+                string incoming = (snap.UnansweredIncomingBurst ?? "").Trim();
+                if (string.IsNullOrEmpty(incoming))
+                    incoming = (snap.LatestIncomingSummary ?? "").Trim();
+                string draft = (snap.DraftText ?? "").Trim();
+                string combined = (incoming + " " + draft).Trim();
 
-            if (string.IsNullOrEmpty(combined))
+                // 1. Recommended primary action based on live state
+                profile.RecommendedAction = !string.IsNullOrEmpty(draft) ? "improve" : "write-reply";
+
+                if (string.IsNullOrEmpty(combined))
+                {
+                    return profile;
+                }
+
+                // 2. Language & Script Detection (Unicode script ranges + Hinglish/Romanized lexicon)
+                profile.DetectedLanguage = DetectLanguageAndDialect(combined);
+
+                // 3. Register / Relationship Tone Detection
+                profile.DetectedRegister = DetectRegister(combined, snap.IsGroupChat);
+
+                // 4. Intent & Action Item Extraction
+                profile.DetectedIntent = DetectIntentCategory(incoming, draft);
+                profile.ExtractedQuestionsAndPoints = ExtractActionablePoints(incoming, snap.QuotedReplyContext);
+
+                return profile;
+            }
+            catch
             {
                 return profile;
             }
-
-            // 2. Language & Script Detection (Unicode script ranges + Hinglish/Romanized lexicon)
-            profile.DetectedLanguage = DetectLanguageAndDialect(combined);
-
-            // 3. Register / Relationship Tone Detection
-            profile.DetectedRegister = DetectRegister(combined, snap.IsGroupChat);
-
-            // 4. Intent & Action Item Extraction
-            profile.DetectedIntent = DetectIntentCategory(incoming, draft);
-            profile.ExtractedQuestionsAndPoints = ExtractActionablePoints(incoming, snap.QuotedReplyContext);
-
-            return profile;
         }
 
         private static string DetectLanguageAndDialect(string text)
@@ -209,7 +218,7 @@ namespace ZenWriteDesktop
                 return "Conversational Hinglish / Multilingual";
             }
 
-            if (Regex.IsMatch(text, @"\b(hola|gracias|por favor|buenos|como estas| necesito|mañana)\b", RegexOptions.IgnoreCase))
+            if (Regex.IsMatch(text, @"\b(hola|gracias|por favor|buenos|como estas|necesito|mañana)\b", RegexOptions.IgnoreCase))
                 return "Spanish";
 
             if (Regex.IsMatch(text, @"\b(bonjour|merci|s'il vous|avec|pour|demain)\b", RegexOptions.IgnoreCase))
@@ -221,7 +230,8 @@ namespace ZenWriteDesktop
         private static string DetectRegister(string text, bool isGroup)
         {
             bool hasFormalMarkers = Regex.IsMatch(text, @"\b(dear|regards|sincerely|attached|invoice|proposal|quotation|schedule|meeting|deadline|project|approval|client|sir|madam|kindly|please find)\b", RegexOptions.IgnoreCase);
-            bool hasCasualMarkers = Regex.IsMatch(text, @"\b(hey|bro|buddy|yaar|lol|haha|cool|awesome|yep|nope|thx|tbh|btw|omg)\b|[😀-🙏🔥❤️👍✨🎉]", RegexOptions.IgnoreCase);
+            bool hasEmoji = Regex.IsMatch(text, @"\uD83D[\uDC00-\uDE4F]|\uD83C[\uDF00-\uDFFF]|[\u2600-\u27BF]");
+            bool hasCasualMarkers = hasEmoji || Regex.IsMatch(text, @"\b(hey|bro|buddy|yaar|lol|haha|cool|awesome|yep|nope|thx|tbh|btw|omg)\b", RegexOptions.IgnoreCase);
 
             if (hasFormalMarkers && !hasCasualMarkers)
                 return isGroup ? "Professional Team / Group" : "Professional / Business";
