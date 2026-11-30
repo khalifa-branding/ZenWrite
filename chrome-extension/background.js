@@ -1,122 +1,136 @@
+// ZenWrite AI Extension Background Service Worker (v2.0)
+// Handles right-click context menus, inline compose-bar AI assistant (WhatsApp, Email, Chat),
+// channel-aware formatting, and resilient multi-key / multi-model Gemini failover.
+
+const DEFAULT_SETTINGS = {
+  apiKey: "",
+  aiModel: "auto",
+  inlineWandEnabled: true,
+  universalWandEnabled: true,
+  disabledHosts: []
+};
+
 // Listen for extension installation to register context menus
 chrome.runtime.onInstalled.addListener(() => {
-  chrome.contextMenus.create({
-    id: "zenwrite-parent",
-    title: "ZenWrite AI Actions",
-    contexts: ["selection", "editable"]
-  });
-
-  chrome.contextMenus.create({
-    parentId: "zenwrite-parent",
-    id: "zenwrite-counter-prompt",
-    title: "🤖 Agent Counter-Prompt",
-    contexts: ["selection", "editable"]
-  });
-
-  chrome.contextMenus.create({
-    parentId: "zenwrite-parent",
-    id: "zenwrite-perfect-prompt",
-    title: "✨ 5-Part Master Prompt",
-    contexts: ["selection", "editable"]
-  });
-
-  chrome.contextMenus.create({
-    parentId: "zenwrite-parent",
-    id: "zenwrite-grammar",
-    title: "🪄 Correct Grammar",
-    contexts: ["selection", "editable"]
-  });
-
-  chrome.contextMenus.create({
-    parentId: "zenwrite-parent",
-    id: "zenwrite-rephrase",
-    title: "✍️ Rephrase Text",
-    contexts: ["selection", "editable"]
-  });
-
-  chrome.contextMenus.create({
-    parentId: "zenwrite-parent",
-    id: "zenwrite-concise",
-    title: "📄 Make Concise",
-    contexts: ["selection", "editable"]
-  });
-
-  chrome.contextMenus.create({
-    parentId: "zenwrite-parent",
-    id: "zenwrite-expand",
-    title: "📖 Elaborate / Expand",
-    contexts: ["selection", "editable"]
-  });
-
-  chrome.contextMenus.create({
-    parentId: "zenwrite-parent",
-    id: "zenwrite-shorter",
-    title: "✂️ Make Shorter",
-    contexts: ["selection", "editable"]
-  });
-
-  // Change Tone parent
-  chrome.contextMenus.create({
-    parentId: "zenwrite-parent",
-    id: "tone-parent",
-    title: "🎭 Change Tone",
-    contexts: ["selection", "editable"]
-  });
-  
-  const tones = [
-    { id: "tone-professional", title: "👔 Professional" },
-    { id: "tone-casual", title: "👕 Casual" },
-    { id: "tone-persuasive", title: "🎯 Persuasive" },
-    { id: "tone-friendly", title: "🤝 Friendly" },
-    { id: "tone-urgent", title: "⚡ Urgent" },
-    { id: "tone-sarcastic", title: "😏 Sarcastic" }
-  ];
-  tones.forEach(t => {
+  chrome.contextMenus.removeAll(() => {
     chrome.contextMenus.create({
-      parentId: "tone-parent",
-      id: t.id,
-      title: t.title,
+      id: "zenwrite-parent",
+      title: "ZenWrite AI Actions",
       contexts: ["selection", "editable"]
     });
-  });
 
-  // Translate Parent
-  chrome.contextMenus.create({
-    parentId: "zenwrite-parent",
-    id: "translate-parent",
-    title: "🌐 Translate To",
-    contexts: ["selection", "editable"]
-  });
-
-  const languages = [
-    { id: "translate-es", title: "🇪🇸 Spanish" },
-    { id: "translate-fr", title: "🇫🇷 French" },
-    { id: "translate-de", title: "🇩🇪 German" },
-    { id: "translate-ja", title: "🇯🇵 Japanese" },
-    { id: "translate-zh", title: "🇨🇳 Chinese" },
-    { id: "translate-ar", title: "🇸🇦 Arabic" }
-  ];
-  languages.forEach(l => {
     chrome.contextMenus.create({
-      parentId: "translate-parent",
-      id: l.id,
-      title: l.title,
+      parentId: "zenwrite-parent",
+      id: "zenwrite-counter-prompt",
+      title: "🤖 Agent Counter-Prompt",
       contexts: ["selection", "editable"]
     });
-  });
 
-  chrome.contextMenus.create({
-    parentId: "zenwrite-parent",
-    id: "zenwrite-explain",
-    title: "💡 Explain This",
-    contexts: ["selection", "editable"]
-  });
+    chrome.contextMenus.create({
+      parentId: "zenwrite-parent",
+      id: "zenwrite-perfect-prompt",
+      title: "✨ 5-Part Master Prompt",
+      contexts: ["selection", "editable"]
+    });
 
-  chrome.contextMenus.create({
-    parentId: "zenwrite-parent",
-    id: "zenwrite-custom",
-    title: "🤖 Run Custom Prompt...",
-    contexts: ["selection", "editable"]
+    chrome.contextMenus.create({
+      parentId: "zenwrite-parent",
+      id: "zenwrite-grammar",
+      title: "🪄 Correct Grammar",
+      contexts: ["selection", "editable"]
+    });
+
+    chrome.contextMenus.create({
+      parentId: "zenwrite-parent",
+      id: "zenwrite-rephrase",
+      title: "✍️ Rephrase Text",
+      contexts: ["selection", "editable"]
+    });
+
+    chrome.contextMenus.create({
+      parentId: "zenwrite-parent",
+      id: "zenwrite-concise",
+      title: "📄 Make Concise",
+      contexts: ["selection", "editable"]
+    });
+
+    chrome.contextMenus.create({
+      parentId: "zenwrite-parent",
+      id: "zenwrite-expand",
+      title: "📖 Elaborate / Expand",
+      contexts: ["selection", "editable"]
+    });
+
+    chrome.contextMenus.create({
+      parentId: "zenwrite-parent",
+      id: "zenwrite-shorter",
+      title: "✂️ Make Shorter",
+      contexts: ["selection", "editable"]
+    });
+
+    // Change Tone parent
+    chrome.contextMenus.create({
+      parentId: "zenwrite-parent",
+      id: "tone-parent",
+      title: "🎭 Change Tone",
+      contexts: ["selection", "editable"]
+    });
+
+    const tones = [
+      { id: "tone-professional", title: "👔 Professional" },
+      { id: "tone-casual", title: "👕 Casual" },
+      { id: "tone-persuasive", title: "🎯 Persuasive" },
+      { id: "tone-friendly", title: "🤝 Friendly" },
+      { id: "tone-urgent", title: "⚡ Urgent" },
+      { id: "tone-sarcastic", title: "😏 Sarcastic" }
+    ];
+    tones.forEach(t => {
+      chrome.contextMenus.create({
+        parentId: "tone-parent",
+        id: t.id,
+        title: t.title,
+        contexts: ["selection", "editable"]
+      });
+    });
+
+    // Translate Parent
+    chrome.contextMenus.create({
+      parentId: "zenwrite-parent",
+      id: "translate-parent",
+      title: "🌐 Translate To",
+      contexts: ["selection", "editable"]
+    });
+
+    const languages = [
+      { id: "translate-es", title: "🇪🇸 Spanish" },
+      { id: "translate-fr", title: "🇫🇷 French" },
+      { id: "translate-de", title: "🇩🇪 German" },
+      { id: "translate-ja", title: "🇯🇵 Japanese" },
+      { id: "translate-zh", title: "🇨🇳 Chinese" },
+      { id: "translate-ar", title: "🇸🇦 Arabic" }
+    ];
+    languages.forEach(l => {
+      chrome.contextMenus.create({
+        parentId: "translate-parent",
+        id: l.id,
+        title: l.title,
+        contexts: ["selection", "editable"]
+      });
+    });
+
+    chrome.contextMenus.create({
+      parentId: "zenwrite-parent",
+      id: "zenwrite-explain",
+      title: "💡 Explain This",
+      contexts: ["selection", "editable"]
+    });
+
+    chrome.contextMenus.create({
+      parentId: "zenwrite-parent",
+      id: "zenwrite-custom",
+      title: "🤖 Run Custom Prompt...",
+      contexts: ["selection", "editable"]
+    });
   });
 });
 
@@ -127,7 +141,6 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   const action = info.menuItemId;
   const selectionText = info.selectionText || "";
 
-  // Handle custom prompt step (requires user input in page)
   if (action === "zenwrite-custom") {
     chrome.tabs.sendMessage(tab.id, {
       type: "GET_CUSTOM_PROMPT",
@@ -136,7 +149,6 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
     return;
   }
 
-  // Predefined actions are sent to content script first to get full context
   chrome.tabs.sendMessage(tab.id, {
     type: "TRIGGER_AI_ACTION",
     action: action,
@@ -144,8 +156,209 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   }).catch(err => console.warn("TRIGGER_AI_ACTION sendMessage failed:", err));
 });
 
-// Listener for custom prompt and context-aware submissions from content script
+// Channel-specific formatting instructions for WhatsApp, Email, and Chat apps
+function getChannelFormattingRules(channel, appName) {
+  if (channel === "whatsapp") {
+    return [
+      "Target platform: WhatsApp messaging.",
+      "Formatting rules for WhatsApp:",
+      "- Keep it natural, mobile-friendly, and directly ready to send.",
+      "- Use WhatsApp formatting ONLY when emphasis or lists are genuinely helpful: *bold* (single asterisks), _italic_ (underscores), ~strikethrough~, or simple '- ' bullet lines.",
+      "- STRICTLY FORBIDDEN: Never output Markdown headings (#, ##), double asterisks (**bold**), Markdown links ([text](url)), horizontal rules (---), or pipe tables.",
+      "- Preserve the original language (e.g., English, Hinglish, Arabic, Spanish, etc.) unless the user explicitly asked to translate.",
+      "- Return ONLY the final ready-to-send WhatsApp message. No preamble, no quotes, no commentary."
+    ].join("\n");
+  }
+
+  if (channel === "email") {
+    return [
+      `Target platform: Email (${appName || "Email Client"}).`,
+      "Formatting rules for Email:",
+      "- Write clean, well-structured plain email prose with natural spacing between short paragraphs.",
+      "- STRICTLY FORBIDDEN: Never output raw Markdown symbols like **bold**, ## headings, or backticks unless the user's draft specifically contains code.",
+      "- When writing a reply or full draft, include a natural greeting and a concise courteous sign-off (omit placeholder brackets like [Your Name] unless essential).",
+      "- When polishing/shortening/rephrasing a partial snippet, preserve the snippet's scope without artificially adding Subject lines or headers unless already present.",
+      "- Preserve the user's original language unless translation was requested.",
+      "- Return ONLY the ready-to-send email body text. No preamble, no surrounding quotes, no commentary."
+    ].join("\n");
+  }
+
+  if (channel === "chat") {
+    return [
+      `Target platform: Messaging / Chat (${appName || "Chat App"}).`,
+      "Formatting rules for Chat:",
+      "- Keep the message natural, clear, and conversational for direct messaging.",
+      "- Avoid heavy Markdown headings (#), unnecessary formatting syntax, or stiff boilerplate.",
+      "- Preserve the user's original language unless translation was requested.",
+      "- Return ONLY the ready-to-send message text. No preamble, no quotes, no commentary."
+    ].join("\n");
+  }
+
+  return [
+    "Formatting rules:",
+    "- Preserve the original language and structure unless asked to change them.",
+    "- Return ONLY the final text ready to insert. No introductory remarks, no quotes, no commentary."
+  ].join("\n");
+}
+
+// Build complete prompt for Inline Compose Assistant actions
+function buildInlinePrompt({ action, draftText, threadContext, channel, appName, customInstruction, targetLanguage }) {
+  const formattingRules = getChannelFormattingRules(channel, appName);
+  const safeDraft = (draftText || "").trim();
+  const safeThread = (threadContext || "").trim();
+  const safeSteer = (customInstruction || "").trim();
+
+  if (action === "write-reply") {
+    const parts = [
+      `You are ZenWrite AI, an intelligent writing assistant integrated inside ${appName || "a messaging app"}.`
+    ];
+
+    if (safeThread) {
+      parts.push(`Recent conversation / message context:\n"""\n${safeThread}\n"""`);
+    }
+    if (safeDraft) {
+      parts.push(`The user already started typing this rough draft/notes:\n"""\n${safeDraft}\n"""`);
+    }
+    if (safeSteer) {
+      parts.push(`User's specific direction for the reply: "${safeSteer}"`);
+    }
+
+    if (safeThread && safeDraft && safeSteer) {
+      parts.push("Task: Write a direct, context-aware reply to the LATEST UNANSWERED INCOMING MESSAGE(S) (and any specific quoted message) above, incorporating the user's rough draft and specific direction. Address every concrete point or request raised; never output a generic greeting like 'How can I help you today?'.");
+    } else if (safeThread && safeSteer) {
+      parts.push("Task: Write a direct, context-aware reply to the LATEST UNANSWERED INCOMING MESSAGE(S) (and any specific quoted message) above following the user's specific direction. Address every concrete point or request raised; never output a generic greeting.");
+    } else if (safeThread && safeDraft) {
+      parts.push("Task: Turn the user's rough draft into a clear, natural, ready-to-send reply directly answering the LATEST UNANSWERED INCOMING MESSAGE(S) above.");
+    } else if (safeThread) {
+      parts.push("Task: Write a natural, practical, context-aware reply that directly addresses EVERY specific request, question, or detail in the LATEST UNANSWERED INCOMING MESSAGE(S) (including any quoted context) above. Acknowledge their exact points clearly (e.g., files, links, folders, timings, actions) without inventing fake URLs or unavailable facts. NEVER reply with generic filler like 'Thanks for reaching out! How can I help you today?' when the message contains an actual request or topic.");
+    } else if (safeSteer) {
+      parts.push(`Task: Draft a ready-to-send message based on this request: "${safeSteer}".`);
+    } else if (safeDraft) {
+      parts.push("Task: Expand and polish the user's draft into a clear, ready-to-send reply.");
+    } else {
+      parts.push("Task: Write a short, polite, versatile check-in reply ready to customize.");
+    }
+
+    parts.push(formattingRules);
+    return parts.join("\n\n");
+  }
+
+  let taskLine = "";
+  switch (action) {
+    case "improve":
+      taskLine = "Task: Improve the user's message so it reads clearly, naturally, and effectively while preserving its exact intent, key details, and personal voice.";
+      break;
+    case "grammar":
+      taskLine = "Task: Fix all spelling, grammar, punctuation, and awkward phrasing errors in the user's message. Keep the exact meaning, tone, and structure intact without rewriting unnecessarily.";
+      break;
+    case "rephrase":
+      taskLine = "Task: Rephrase the user's message with fresh, smooth, well-crafted wording while keeping the exact same meaning and key details.";
+      break;
+    case "shorter":
+      taskLine = "Task: Make the user's message noticeably shorter, tighter, and more direct while keeping the essential meaning intact.";
+      break;
+    case "longer":
+      taskLine = "Task: Make the user's message slightly longer by adding helpful clarity, warmth, and natural context without becoming wordy or repetitive.";
+      break;
+    case "friendlier":
+      taskLine = "Task: Rewrite the user's message to sound warmer, friendlier, and more approachable while keeping the original intent intact.";
+      break;
+    case "formal":
+      taskLine = "Task: Rewrite the user's message to sound more formal, polite, and professional while keeping the original meaning intact.";
+      break;
+    case "translate":
+      taskLine = `Task: Translate the user's message naturally into ${targetLanguage || "English"}, preserving tone, intent, and appropriate formatting.`;
+      break;
+    case "custom":
+      if (safeDraft) {
+        taskLine = `Task: Modify the user's message following this exact instruction: "${safeSteer}".`;
+      } else {
+        taskLine = `Task: Draft a ready-to-send message following this exact instruction: "${safeSteer}".`;
+      }
+      break;
+    default:
+      taskLine = "Task: Polish and improve the user's message while preserving its intent.";
+  }
+
+  const parts = [
+    `You are ZenWrite AI, an inline writing assistant inside ${appName || "a messaging app"}.`,
+    taskLine
+  ];
+
+  if (safeThread && (action === "improve" || action === "longer" || action === "friendlier" || action === "formal" || action === "custom")) {
+    parts.push(`Surrounding conversation context (for tone & reference only — do NOT quote or repeat it unless needed):\n"""\n${safeThread.slice(-1200)}\n"""`);
+  }
+
+  if (safeDraft) {
+    parts.push(`User's message:\n"""\n${safeDraft}\n"""`);
+  }
+
+  parts.push(formattingRules);
+  return parts.join("\n\n");
+}
+
+// Listener for messages from content scripts and popup
 chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
+  // New v2.0 Inline Magic Wand AI request (async response directly back to popover)
+  if (request.type === "RUN_INLINE_AI") {
+    const prompt = buildInlinePrompt({
+      action: request.action,
+      draftText: request.draftText || "",
+      threadContext: request.threadContext || "",
+      channel: request.channel || "general",
+      appName: request.appName || "",
+      customInstruction: request.customInstruction || "",
+      targetLanguage: request.targetLanguage || ""
+    });
+
+    runGeminiRawPrompt(prompt, {
+      temperature: request.action === "grammar" ? 0.15 : (request.regenerate ? 0.55 : 0.35),
+      maxOutputTokens: 1024
+    }).then(result => {
+      sendResponse(result);
+    }).catch(err => {
+      sendResponse({ ok: false, error: err?.message || "Unexpected AI error" });
+    });
+    return true;
+  }
+
+  if (request.type === "GET_INLINE_SETTINGS") {
+    chrome.storage.local.get(Object.keys(DEFAULT_SETTINGS)).then(stored => {
+      const merged = { ...DEFAULT_SETTINGS, ...stored };
+      sendResponse({
+        hasApiKey: parseApiKeys(merged.apiKey).length > 0,
+        aiModel: merged.aiModel || "auto",
+        inlineWandEnabled: merged.inlineWandEnabled !== false,
+        universalWandEnabled: merged.universalWandEnabled !== false,
+        disabledHosts: Array.isArray(merged.disabledHosts) ? merged.disabledHosts : []
+      });
+    }).catch(() => {
+      sendResponse({
+        hasApiKey: false,
+        aiModel: "auto",
+        inlineWandEnabled: true,
+        universalWandEnabled: true,
+        disabledHosts: []
+      });
+    });
+    return true;
+  }
+
+  if (request.type === "OPEN_EXTENSION_SETTINGS") {
+    if (chrome.action && typeof chrome.action.openPopup === "function") {
+      chrome.action.openPopup().then(() => sendResponse({ ok: true })).catch(() => {
+        // openPopup may fail if called outside a user gesture in some browsers
+        chrome.tabs.create({ url: chrome.runtime.getURL("popup.html") });
+        sendResponse({ ok: true, openedTab: true });
+      });
+    } else {
+      chrome.tabs.create({ url: chrome.runtime.getURL("popup.html") });
+      sendResponse({ ok: true, openedTab: true });
+    }
+    return true;
+  }
+
+  // Legacy & Right-Click Context Menu Handlers (100% preserved)
   if (request.type === "RUN_CONTEXT_AWARE_AI") {
     const action = request.action;
     const selectionText = request.selectionText;
@@ -219,11 +432,11 @@ Meta-Engineering Rules:
       else if (langCode === "ja") language = "Japanese";
       else if (langCode === "zh") language = "Chinese";
       else if (langCode === "ar") language = "Arabic";
-      
+
       promptInstruction = `Translate the target text into ${language}. Preserve all markdown formatting, links, and HTML structure. Return ONLY the translation without any conversational remarks.`;
     }
 
-    if (promptInstruction) {
+    if (promptInstruction && sender.tab && sender.tab.id) {
       runGeminiAI(promptInstruction, selectionText, fullContext).then(responseText => {
         if (action === "zenwrite-explain") {
           chrome.tabs.sendMessage(sender.tab.id, {
@@ -240,47 +453,192 @@ Meta-Engineering Rules:
         }
       }).catch(err => console.error("runGeminiAI execution failed:", err));
     }
-  } 
-  
+  }
+
   else if (request.type === "RUN_CUSTOM_PROMPT_API") {
     const instruction = request.instruction;
     const selectionText = request.selectionText;
     const fullContext = request.fullContext;
-    
+
     const promptInstruction = `Modify the text based on this specific instruction: "${instruction}". Return ONLY the modified text with markdown intact. Do not add conversational explanations.`;
-    
-    runGeminiAI(promptInstruction, selectionText, fullContext).then(responseText => {
-      chrome.tabs.sendMessage(sender.tab.id, {
-        type: "SHOW_DIFF",
-        originalText: selectionText,
-        proposedText: responseText || ""
-      }).catch(err => console.warn("SHOW_DIFF custom sendMessage failed:", err));
-    }).catch(err => console.error("runGeminiAI custom execution failed:", err));
+
+    if (sender.tab && sender.tab.id) {
+      runGeminiAI(promptInstruction, selectionText, fullContext).then(responseText => {
+        chrome.tabs.sendMessage(sender.tab.id, {
+          type: "SHOW_DIFF",
+          originalText: selectionText,
+          proposedText: responseText || ""
+        }).catch(err => console.warn("SHOW_DIFF custom sendMessage failed:", err));
+      }).catch(err => console.error("runGeminiAI custom execution failed:", err));
+    }
   }
-  
+
   else if (request.type === "FETCH_SETTINGS_FOR_PAGE") {
     chrome.storage.local.get(["apiKey", "aiModel"]).then(settings => {
       sendResponse(settings);
     });
-    return true; // Keep message channel open for async response
+    return true;
   }
 });
 
-// Gemini API Caller with Fallback Router and Context Awareness
-async function runGeminiAI(promptInstruction, textContent, fullContext = "") {
-  // Retrieve settings
+// Parse single or comma/newline-separated Gemini API keys for resilient key-ring failover
+function parseApiKeys(raw) {
+  if (!raw || typeof raw !== "string") return [];
+  return [...new Set(
+    raw
+      .split(/[\s,;]+/)
+      .map(k => k.replace(/^["']|["']$/g, "").trim())
+      .filter(k => k.length > 10)
+  )];
+}
+
+function getModelLadder(selectedModel) {
+  const defaultLadder = [
+    "gemini-2.5-flash",
+    "gemini-2.5-flash-lite",
+    "gemini-3.5-flash-lite",
+    "gemini-2.0-flash",
+    "gemini-2.5-pro"
+  ];
+  const m = (selectedModel || "auto").trim();
+  if (!m || m === "auto" || m === "gemini-3.6-flash" || m === "gemini-1.5-flash" || m === "gemini-pro") {
+    return defaultLadder;
+  }
+  return [...new Set([m, ...defaultLadder])];
+}
+
+function parseRetrySeconds(msg) {
+  const match = (msg || "").match(/retry in ([\d\.]+)\s*s/i);
+  if (match && match[1]) {
+    const secs = parseFloat(match[1]);
+    if (!isNaN(secs) && secs > 0 && secs <= 20) return Math.ceil(secs);
+  }
+  return null;
+}
+
+// Core resilient Gemini caller returning structured { ok, text, model, error, code }
+async function runGeminiRawPrompt(prompt, options = {}) {
   const settings = await chrome.storage.local.get(["apiKey", "aiModel"]);
-  let apiKey = settings.apiKey;
-  let aiModel = settings.aiModel || "gemini-3.6-flash";
-  if (aiModel === "gemini-1.5-flash" || aiModel === "gemini-2.5-flash" || aiModel === "gemini-3.5-flash") {
-    aiModel = "gemini-3.6-flash";
+  const keys = parseApiKeys(settings.apiKey || "");
+
+  if (keys.length === 0) {
+    return {
+      ok: false,
+      code: "API_KEY_MISSING",
+      error: "Please add your Gemini API Key in ZenWrite Extension Settings to use AI actions."
+    };
   }
 
-  // Fallback to the default key if not configured in the extension
-  if (!apiKey) {
-    apiKey = "";
+  const modelsToTry = getModelLadder(settings.aiModel);
+  const temperature = typeof options.temperature === "number" ? options.temperature : 0.25;
+  const maxOutputTokens = options.maxOutputTokens || 2048;
+
+  let lastError = null;
+
+  for (const apiKey of keys) {
+    let invalidKeyForAllModels = false;
+
+    for (const model of modelsToTry) {
+      if (invalidKeyForAllModels) break;
+      const apiVersions = ["v1beta", "v1"];
+
+      for (const apiVer of apiVersions) {
+        const endpoint = `https://generativelanguage.googleapis.com/${apiVer}/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
+        const MAX_RETRIES = 2;
+
+        for (let attempt = 0; attempt < MAX_RETRIES; attempt++) {
+          try {
+            const response = await fetch(endpoint, {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+                "x-goog-api-key": apiKey
+              },
+              body: JSON.stringify({
+                contents: [{
+                  parts: [{ text: prompt }]
+                }],
+                generationConfig: {
+                  temperature,
+                  maxOutputTokens
+                }
+              })
+            });
+
+            if (!response.ok) {
+              const err = await response.json().catch(() => ({}));
+              const errMsg = err.error?.message || `HTTP ${response.status}: ${response.statusText}`;
+              const lower = errMsg.toLowerCase();
+
+              if (response.status === 400 && (lower.includes("api key") || lower.includes("api_key_invalid"))) {
+                lastError = new Error(errMsg);
+                invalidKeyForAllModels = true;
+                break;
+              }
+
+              if (response.status === 401 || response.status === 403) {
+                lastError = new Error(errMsg);
+                invalidKeyForAllModels = true;
+                break;
+              }
+
+              if (response.status === 404 || lower.includes("not found") || lower.includes("not supported")) {
+                break; // try next apiVer / model
+              }
+
+              const isRateLimit = response.status === 429 ||
+                lower.includes("quota exceeded") ||
+                lower.includes("rate") ||
+                lower.includes("limit");
+
+              const isServerOverload = response.status === 503 ||
+                lower.includes("high demand") ||
+                lower.includes("temporary") ||
+                lower.includes("overloaded");
+
+              if ((isRateLimit || isServerOverload) && attempt < MAX_RETRIES - 1 && keys.length === 1) {
+                const parsedWait = parseRetrySeconds(errMsg);
+                const waitSecs = parsedWait ? Math.min(parsedWait, 6) : 2;
+                await new Promise(res => setTimeout(res, waitSecs * 1000));
+                continue;
+              }
+
+              lastError = new Error(errMsg);
+              if (isRateLimit || isServerOverload) {
+                break; // fail over to next model / key
+              }
+              break;
+            }
+
+            const data = await response.json();
+            const responseText = data.candidates?.[0]?.content?.parts
+              ?.map(p => p.text || "")
+              .join("")
+              .trim();
+
+            if (!responseText) {
+              throw new Error("Empty response from AI model.");
+            }
+
+            return { ok: true, text: responseText, model };
+          } catch (err) {
+            lastError = err;
+            break;
+          }
+        }
+      }
+    }
   }
 
+  return {
+    ok: false,
+    code: "GENERATION_FAILED",
+    error: lastError ? lastError.message : "Could not reach Gemini API. Check your internet connection and API key."
+  };
+}
+
+// Context-menu Gemini wrapper (preserves legacy string return contract)
+async function runGeminiAI(promptInstruction, textContent, fullContext = "") {
   let prompt = "";
   if (fullContext && fullContext.trim() && textContent && textContent.trim()) {
     prompt = `You are a professional writing assistant. You are helping the user edit a document.
@@ -304,101 +662,7 @@ Requirements:
     prompt = `You are a writing assistant. ${promptInstruction}\n\nTarget Text:\n"""\n${textContent}\n"""`;
   }
 
-  // Valid active Gemini models in order of priority
-  let modelsToTry = [
-    aiModel,
-    "gemini-2.5-flash",
-    "gemini-2.0-flash",
-    "gemini-1.5-flash",
-    "gemini-2.5-pro",
-    "gemini-1.5-pro",
-    "gemini-pro"
-  ].filter(Boolean);
-  modelsToTry = [...new Set(modelsToTry)];
-
-  let lastError = null;
-
-  function parseRetrySeconds(msg) {
-    const match = (msg || '').match(/retry in ([\d\.]+)\s*s/i);
-    if (match && match[1]) {
-      const secs = parseFloat(match[1]);
-      if (!isNaN(secs) && secs > 0 && secs <= 30) return Math.ceil(secs);
-    }
-    return null;
-  }
-
-  for (const model of modelsToTry) {
-    const apiVersions = ["v1beta", "v1"];
-    for (const apiVer of apiVersions) {
-      const endpoint = `https://generativelanguage.googleapis.com/${apiVer}/models/${model}:generateContent?key=${apiKey}`;
-      
-      const MAX_RETRIES = 3;
-      for (let attempt = 0; attempt < MAX_RETRIES; attempt++) {
-        try {
-          const response = await fetch(endpoint, {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              "x-goog-api-key": apiKey
-            },
-            body: JSON.stringify({
-              contents: [{
-                parts: [{ text: prompt }]
-              }],
-              generationConfig: {
-                temperature: 0.2,
-                maxOutputTokens: 2048
-              }
-            })
-          });
-
-          if (!response.ok) {
-            const err = await response.json().catch(() => ({}));
-            const errMsg = err.error?.message || `HTTP ${response.status}: ${response.statusText}`;
-
-            if (response.status === 404 || errMsg.toLowerCase().includes("not found")) {
-              break;
-            }
-
-            const isRateLimit = response.status === 429 || 
-              errMsg.toLowerCase().includes("quota exceeded") ||
-              errMsg.toLowerCase().includes("rate") ||
-              errMsg.toLowerCase().includes("limit");
-
-            const isServerOverload = response.status === 503 || 
-              errMsg.toLowerCase().includes("high demand") || 
-              errMsg.toLowerCase().includes("temporary") || 
-              errMsg.toLowerCase().includes("overloaded");
-
-            if ((isRateLimit || isServerOverload) && attempt < MAX_RETRIES - 1) {
-              const parsedWait = parseRetrySeconds(errMsg);
-              const waitSecs = parsedWait ? Math.min(parsedWait, 10) : Math.pow(2, attempt + 1);
-              console.warn(`[ZenWrite Extension] Busy/Rate-limited on ${model}. Retrying in ${waitSecs}s (Attempt ${attempt + 1}/${MAX_RETRIES})...`);
-              await new Promise(res => setTimeout(res, waitSecs * 1000));
-              continue;
-            }
-
-            if (isRateLimit || isServerOverload) {
-              throw new Error(`CONGESTION:${errMsg}`);
-            }
-            throw new Error(errMsg);
-          }
-
-          const data = await response.json();
-          const responseText = data.candidates?.[0]?.content?.parts?.[0]?.text;
-          if (!responseText) throw new Error("Empty response from AI model.");
-          
-          return responseText.trim();
-        } catch (err) {
-          lastError = err;
-          if (err.message.startsWith("CONGESTION:")) {
-            break;
-          }
-        }
-      }
-    }
-  }
-
-  const finalErrMsg = lastError ? lastError.message.replace(/^CONGESTION:/, "") : "Unknown connection error";
-  return `AI Generation Error: ${finalErrMsg}`;
+  const result = await runGeminiRawPrompt(prompt, { temperature: 0.2, maxOutputTokens: 2048 });
+  if (result.ok) return result.text;
+  return `AI Generation Error: ${result.error}`;
 }

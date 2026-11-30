@@ -3,5 +3,5 @@
 // even if you clear your browser cache, change settings, or run offline.
 const ZENWRITE_CONFIG = {
     apiKey: "",
-    aiModel: "gemini-3.6-flash"
+    aiModel: "gemini-2.5-flash"
 };

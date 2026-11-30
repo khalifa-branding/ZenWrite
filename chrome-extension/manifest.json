@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "ZenWrite AI",
-  "version": "1.0",
-  "description": "Integrated AI writing helper for instant context-aware right-click options anywhere you type.",
+  "version": "2.0",
+  "description": "Inline AI writing assistant for WhatsApp Web, Gmail, Outlook, LinkedIn, Slack, Telegram & anywhere you type.",
   "permissions": [
     "contextMenus",
     "storage",
@@ -15,8 +15,9 @@
   "content_scripts": [
     {
       "matches": ["<all_urls>"],
-      "js": ["content.js"],
-      "css": ["content.css"]
+      "js": ["content.js", "inline-assistant.js"],
+      "css": ["content.css"],
+      "run_at": "document_idle"
     }
   ],
   "action": {

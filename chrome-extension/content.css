@@ -224,3 +224,95 @@
   color: #0A0A0B;
   box-shadow: 0 4px 16px rgba(255, 255, 255, 0.15);
 }
+
+/* =========================================================================
+   ZenWrite v2.0 Native Inline Compose-Bar Magic Wand Button
+   ========================================================================= */
+.zw-inline-wand-slot {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  flex-shrink: 0 !important;
+  margin: 0 4px !important;
+  padding: 0 !important;
+  background: transparent !important;
+  border: none !important;
+  vertical-align: middle !important;
+}
+
+.zw-inline-wand-td {
+  vertical-align: middle !important;
+  padding: 0 2px !important;
+}
+
+.zw-inline-wand-btn {
+  all: unset;
+  box-sizing: border-box !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  width: 36px !important;
+  height: 36px !important;
+  border-radius: 50% !important;
+  cursor: pointer !important;
+  color: #AEBAC1 !important;
+  background-color: transparent !important;
+  transition: background-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease, transform 0.12s ease !important;
+  position: relative !important;
+  flex-shrink: 0 !important;
+}
+
+.zw-inline-wand-btn.zw-theme-light {
+  color: #54656F !important;
+}
+
+.zw-inline-wand-btn svg {
+  width: 20px !important;
+  height: 20px !important;
+  display: block !important;
+  pointer-events: none !important;
+}
+
+.zw-inline-wand-btn:hover {
+  background-color: rgba(255, 255, 255, 0.08) !important;
+  color: #FFFFFF !important;
+}
+
+.zw-inline-wand-btn.zw-theme-light:hover {
+  background-color: rgba(15, 23, 42, 0.07) !important;
+  color: #111B21 !important;
+}
+
+/* Active circular highlight ring (matches native WhatsApp/Email active ring) */
+.zw-inline-wand-btn.zw-wand-active {
+  color: #FFFFFF !important;
+  background-color: color-mix(in srgb, var(--zw-wand-accent, #00A884) 15%, transparent) !important;
+  box-shadow: 0 0 0 2px var(--zw-wand-accent, #00A884) !important;
+}
+
+.zw-inline-wand-btn.zw-theme-light.zw-wand-active {
+  color: var(--zw-wand-accent, #1A73E8) !important;
+  background-color: color-mix(in srgb, var(--zw-wand-accent, #1A73E8) 12%, transparent) !important;
+  box-shadow: 0 0 0 2px var(--zw-wand-accent, #1A73E8) !important;
+}
+
+/* Compact sizing for Gmail / Outlook / LinkedIn / Slack toolbars */
+.zw-inline-wand-btn.zw-wand-gmail,
+.zw-inline-wand-btn.zw-wand-outlook,
+.zw-inline-wand-btn.zw-wand-yahoo,
+.zw-inline-wand-btn.zw-wand-linkedin,
+.zw-inline-wand-btn.zw-wand-slack,
+.zw-inline-wand-btn.zw-wand-teams {
+  width: 32px !important;
+  height: 32px !important;
+}
+
+.zw-inline-wand-btn.zw-wand-gmail svg,
+.zw-inline-wand-btn.zw-wand-outlook svg,
+.zw-inline-wand-btn.zw-wand-yahoo svg,
+.zw-inline-wand-btn.zw-wand-linkedin svg,
+.zw-inline-wand-btn.zw-wand-slack svg,
+.zw-inline-wand-btn.zw-wand-teams svg {
+  width: 18px !important;
+  height: 18px !important;
+}
