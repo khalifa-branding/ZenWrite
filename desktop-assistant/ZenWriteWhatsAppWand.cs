@@ -64,6 +64,14 @@ namespace ZenWriteDesktop
         [DllImport("user32.dll")]
         public static extern void mouse_event(uint dwFlags, uint dx, uint dy, uint dwData, UIntPtr dwExtraInfo);
 
+        [DllImport("user32.dll")]
+        public static extern bool ReleaseCapture();
+
+        [DllImport("user32.dll")]
+        public static extern IntPtr SendMessage(IntPtr hWnd, int Msg, int wParam, int lParam);
+
+        public const int WM_NCLBUTTONDOWN = 0x00A1;
+        public const int HTCAPTION = 0x0002;
         public const uint MOUSEEVENTF_LEFTDOWN = 0x0002;
         public const uint MOUSEEVENTF_LEFTUP = 0x0004;
         public const uint MOD_ALT = 0x0001;
@@ -1249,6 +1257,7 @@ namespace ZenWriteDesktop
         private string _lastInsertedBackup = "";
         private string _lastContextSignature = "";
         private bool _isGenerating = false;
+        private bool _isResizing = false;
 
         private Panel _headerPanel;
         private Label _contextBadge;
@@ -1268,6 +1277,7 @@ namespace ZenWriteDesktop
 
         private static readonly Color SurfaceBg = Color.FromArgb(18, 21, 26);
         private static readonly Color CardBg = Color.FromArgb(28, 33, 40);
+        private static readonly Color CardHoverBg = Color.FromArgb(40, 47, 58);
         private static readonly Color ContextCardBg = Color.FromArgb(23, 28, 35);
         private static readonly Color InputBg = Color.FromArgb(13, 16, 20);
         private static readonly Color BorderColor = Color.FromArgb(52, 60, 72);
@@ -1277,36 +1287,72 @@ namespace ZenWriteDesktop
         private static readonly Color TextPrimary = Color.FromArgb(240, 243, 248);
         private static readonly Color TextMuted = Color.FromArgb(156, 166, 181);
 
+        public bool IsResizing
+        {
+            get { return _isResizing; }
+        }
+
         public PopoverForm()
         {
             AutoScaleMode = AutoScaleMode.None;
             FormBorderStyle = FormBorderStyle.None;
             StartPosition = FormStartPosition.Manual;
             Font = new Font("Segoe UI", 9.0f, FontStyle.Regular);
-            Size = new Size(480, 675);
-            MinimumSize = new Size(440, 620);
+            Size = new Size(580, 700);
+            MinimumSize = new Size(520, 640);
             TopMost = true;
             BackColor = SurfaceBg;
             ForeColor = TextPrimary;
             DoubleBuffered = true;
             KeyPreview = true;
 
+            SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.ResizeRedraw, true);
+
+            ResizeBegin += (s, e) => _isResizing = true;
+            ResizeEnd += (s, e) => { _isResizing = false; Invalidate(); };
+
             BuildUI();
         }
 
-        // Allow native borderless resizing via bottom-right corner grip (64-bit safe)
+        // Hardware-composited zero-flicker rendering across all child controls during resize & hover
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                const int WS_EX_COMPOSITED = 0x02000000;
+                CreateParams cp = base.CreateParams;
+                cp.ExStyle |= WS_EX_COMPOSITED;
+                return cp;
+            }
+        }
+
+        // Smooth native Windows borderless resizing from edges & bottom corners (64-bit safe)
         protected override void WndProc(ref Message m)
         {
             const int WM_NCHITTEST = 0x0084;
+            const int HTLEFT = 10;
+            const int HTRIGHT = 11;
+            const int HTBOTTOM = 15;
+            const int HTBOTTOMLEFT = 16;
             const int HTBOTTOMRIGHT = 17;
+
             base.WndProc(ref m);
             if (m.Msg == WM_NCHITTEST && m.Result.ToInt64() == 1L)
             {
                 Point pos = PointToClient(Cursor.Position);
-                if (pos.X >= Width - 16 && pos.Y >= Height - 16)
-                {
+                const int grip = 14;
+                const int edge = 6;
+
+                if (pos.X >= Width - grip && pos.Y >= Height - grip)
                     m.Result = new IntPtr(HTBOTTOMRIGHT);
-                }
+                else if (pos.X <= grip && pos.Y >= Height - grip)
+                    m.Result = new IntPtr(HTBOTTOMLEFT);
+                else if (pos.X >= Width - edge)
+                    m.Result = new IntPtr(HTRIGHT);
+                else if (pos.X <= edge)
+                    m.Result = new IntPtr(HTLEFT);
+                else if (pos.Y >= Height - edge)
+                    m.Result = new IntPtr(HTBOTTOM);
             }
         }
 
@@ -1329,12 +1375,6 @@ namespace ZenWriteDesktop
             }
         }
 
-        protected override void OnResize(EventArgs e)
-        {
-            base.OnResize(e);
-            Invalidate();
-        }
-
         protected override void OnPaint(PaintEventArgs e)
         {
             base.OnPaint(e);
@@ -1351,16 +1391,39 @@ namespace ZenWriteDesktop
             }
         }
 
+        private static TableLayoutPanel CreateFluidGrid(int columns, Point location, Size size, AnchorStyles anchor)
+        {
+            var grid = new TableLayoutPanel
+            {
+                ColumnCount = columns,
+                RowCount = 1,
+                Location = location,
+                Size = size,
+                BackColor = Color.Transparent,
+                Margin = new Padding(0),
+                Padding = new Padding(0),
+                Anchor = anchor
+            };
+            float pct = 100f / columns;
+            for (int i = 0; i < columns; i++)
+            {
+                grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, pct));
+            }
+            grid.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
+            return grid;
+        }
+
         private void BuildUI()
         {
-            int pad = 14;
+            SuspendLayout();
+            int pad = 16;
             int innerW = Width - (pad * 2);
 
-            // 1. Header Bar
+            // 1. Header Bar (Native zero-jitter Win32 dragging via WM_NCLBUTTONDOWN)
             _headerPanel = new Panel
             {
                 Location = new Point(2, 2),
-                Size = new Size(Width - 4, 42),
+                Size = new Size(Width - 4, 44),
                 BackColor = Color.FromArgb(25, 29, 36),
                 Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
             };
@@ -1371,35 +1434,33 @@ namespace ZenWriteDesktop
                 Font = new Font("Segoe UI Semibold", 9.75f, FontStyle.Bold),
                 ForeColor = GoldAccent,
                 AutoSize = true,
-                Location = new Point(12, 11)
+                Location = new Point(14, 12),
+                UseMnemonic = false
             };
 
-            var syncBtn = CreateFlatButton("↻ Sync", new Point(Width - 170, 7), new Size(60, 28), CardBg, GoldAccent);
+            var syncBtn = CreateFlatButton("↻ Sync", new Point(Width - 202, 8), new Size(76, 28), CardBg, GoldAccent);
             syncBtn.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-            syncBtn.Font = new Font("Segoe UI Semibold", 8.0f, FontStyle.Bold);
+            syncBtn.Font = new Font("Segoe UI Semibold", 8.25f, FontStyle.Bold);
             syncBtn.Click += (s, e) => RefreshContextNow(true);
 
-            var keyBtn = CreateFlatButton("🔑 Key", new Point(Width - 104, 7), new Size(58, 28), CardBg, TextPrimary);
+            var keyBtn = CreateFlatButton("🔑 Key", new Point(Width - 120, 8), new Size(72, 28), CardBg, TextPrimary);
             keyBtn.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             keyBtn.Click += (s, e) => PromptForApiKey();
 
-            var closeBtn = CreateFlatButton("✕", new Point(Width - 40, 7), new Size(30, 28), CardBg, TextMuted);
+            var closeBtn = CreateFlatButton("✕", new Point(Width - 42, 8), new Size(32, 28), CardBg, TextMuted);
             closeBtn.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             closeBtn.Click += (s, e) => Hide();
 
-            Point dragStart = Point.Empty;
-            MouseEventHandler downHandler = (s, e) => { if (e.Button == MouseButtons.Left) dragStart = e.Location; };
-            MouseEventHandler moveHandler = (s, e) =>
+            MouseEventHandler nativeDrag = (s, e) =>
             {
                 if (e.Button == MouseButtons.Left)
                 {
-                    Location = new Point(Left + e.X - dragStart.X, Top + e.Y - dragStart.Y);
+                    NativeMethods.ReleaseCapture();
+                    NativeMethods.SendMessage(Handle, NativeMethods.WM_NCLBUTTONDOWN, NativeMethods.HTCAPTION, 0);
                 }
             };
-            _headerPanel.MouseDown += downHandler;
-            _headerPanel.MouseMove += moveHandler;
-            titleLabel.MouseDown += downHandler;
-            titleLabel.MouseMove += moveHandler;
+            _headerPanel.MouseDown += nativeDrag;
+            titleLabel.MouseDown += nativeDrag;
 
             _headerPanel.Controls.Add(titleLabel);
             _headerPanel.Controls.Add(syncBtn);
@@ -1410,8 +1471,8 @@ namespace ZenWriteDesktop
             // 2. Live Context Awareness Card (shows detected Contact, Latest Incoming Message & Content Intelligence)
             var contextCard = new Panel
             {
-                Location = new Point(pad, 50),
-                Size = new Size(innerW, 66),
+                Location = new Point(pad, 54),
+                Size = new Size(innerW, 74),
                 BackColor = ContextCardBg,
                 BorderStyle = BorderStyle.FixedSingle,
                 Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
@@ -1421,11 +1482,12 @@ namespace ZenWriteDesktop
             {
                 Text = "💬 Active Chat: Scanning WhatsApp Desktop...",
                 ForeColor = GoldAccent,
-                Font = new Font("Segoe UI Semibold", 8.5f, FontStyle.Bold),
-                Location = new Point(8, 5),
-                Size = new Size(innerW - 18, 18),
+                Font = new Font("Segoe UI Semibold", 8.75f, FontStyle.Bold),
+                Location = new Point(10, 7),
+                Size = new Size(innerW - 22, 20),
                 AutoSize = false,
                 AutoEllipsis = true,
+                UseMnemonic = false,
                 Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
             };
 
@@ -1433,11 +1495,12 @@ namespace ZenWriteDesktop
             {
                 Text = "Latest message context will appear here automatically when a WhatsApp chat is open.",
                 ForeColor = TextPrimary,
-                Font = new Font("Segoe UI", 8.25f, FontStyle.Regular),
-                Location = new Point(8, 24),
-                Size = new Size(innerW - 18, 18),
+                Font = new Font("Segoe UI", 8.5f, FontStyle.Regular),
+                Location = new Point(10, 28),
+                Size = new Size(innerW - 22, 20),
                 AutoSize = false,
                 AutoEllipsis = true,
+                UseMnemonic = false,
                 Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
             };
 
@@ -1445,11 +1508,12 @@ namespace ZenWriteDesktop
             {
                 Text = "🧠 Tone: Auto • Language: Auto • Intent: Ready",
                 ForeColor = GreenAccent,
-                Font = new Font("Segoe UI", 7.8f, FontStyle.Regular),
-                Location = new Point(8, 44),
-                Size = new Size(innerW - 18, 16),
+                Font = new Font("Segoe UI", 8.0f, FontStyle.Regular),
+                Location = new Point(10, 49),
+                Size = new Size(innerW - 22, 18),
                 AutoSize = false,
                 AutoEllipsis = true,
+                UseMnemonic = false,
                 Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
             };
 
@@ -1458,23 +1522,21 @@ namespace ZenWriteDesktop
             contextCard.Controls.Add(_intelTagsLabel);
             Controls.Add(contextCard);
 
-            // 3. 1-Click Smart Quick-Intent Reply Bar
-            int intentTop = 122;
+            // 3. 1-Click Smart Quick-Intent Reply Bar (Fluid 6-column TableLayoutPanel)
+            int intentTop = 136;
             var intentHeader = new Label
             {
                 Text = "⚡ 1-Click Smart Reply Intents (Context-Aware):",
                 ForeColor = TextMuted,
-                Font = new Font("Segoe UI Semibold", 8.0f, FontStyle.Bold),
+                Font = new Font("Segoe UI Semibold", 8.25f, FontStyle.Bold),
                 Location = new Point(pad, intentTop),
-                AutoSize = true
+                AutoSize = true,
+                UseMnemonic = false
             };
             Controls.Add(intentHeader);
 
-            int pillTop = intentTop + 19;
-            int pillCount = 6;
-            int pillGap = 5;
-            int pillW = (innerW - (pillGap * (pillCount - 1))) / pillCount;
-
+            int pillTop = intentTop + 20;
+            var intentGrid = CreateFluidGrid(6, new Point(pad, pillTop), new Size(innerW, 30), AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right);
             Tuple<string, string>[] quickIntents = new[]
             {
                 Tuple.Create("👍 Agree", "Agree warmly, confirm all points, and keep it natural."),
@@ -1489,32 +1551,29 @@ namespace ZenWriteDesktop
             {
                 string label = quickIntents[i].Item1;
                 string steer = quickIntents[i].Item2;
-                var pill = CreateFlatButton(
-                    label,
-                    new Point(pad + i * (pillW + pillGap), pillTop),
-                    new Size(pillW, 26),
-                    CardBg,
-                    TextPrimary);
-                pill.Font = new Font("Segoe UI", 7.8f, FontStyle.Regular);
+                var pill = CreateFluidButton(label, CardBg, TextPrimary, new Padding(i == 0 ? 0 : 3, 0, i == 5 ? 0 : 3, 0));
+                pill.Font = new Font("Segoe UI", 8.0f, FontStyle.Regular);
                 pill.Click += async (s, e) => await RunActionAsync("write-reply", steer);
-                Controls.Add(pill);
+                intentGrid.Controls.Add(pill, i, 0);
             }
+            Controls.Add(intentGrid);
 
             // 4. Draft / Reply Instructions Box
-            int draftSectionTop = pillTop + 34;
+            int draftSectionTop = pillTop + 38;
             _draftLabel = new Label
             {
                 Text = "Current Draft / Reply Instructions (Ctrl+Enter to Generate):",
                 ForeColor = TextPrimary,
                 Font = new Font("Segoe UI Semibold", 8.5f, FontStyle.Bold),
                 Location = new Point(pad, draftSectionTop + 4),
-                AutoSize = true
+                AutoSize = true,
+                UseMnemonic = false
             };
             Controls.Add(_draftLabel);
 
-            var grabBtn = CreateFlatButton("↻ Grab Compose Draft", new Point(Width - pad - 142, draftSectionTop), new Size(142, 24), CardBg, GoldAccent);
+            var grabBtn = CreateFlatButton("↻ Grab Draft", new Point(Width - pad - 122, draftSectionTop), new Size(122, 26), CardBg, GoldAccent);
             grabBtn.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-            grabBtn.Font = new Font("Segoe UI Semibold", 8.0f, FontStyle.Bold);
+            grabBtn.Font = new Font("Segoe UI Semibold", 8.25f, FontStyle.Bold);
             grabBtn.Click += (s, e) => GrabDraftManually();
             Controls.Add(grabBtn);
 
@@ -1525,66 +1584,85 @@ namespace ZenWriteDesktop
                 BackColor = InputBg,
                 ForeColor = TextPrimary,
                 BorderStyle = BorderStyle.FixedSingle,
-                Font = new Font("Segoe UI", 9.25f),
-                Location = new Point(pad, draftSectionTop + 26),
-                Size = new Size(innerW, 56),
+                Font = new Font("Segoe UI", 9.5f),
+                Location = new Point(pad, draftSectionTop + 30),
+                Size = new Size(innerW, 58),
                 Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
             };
             Controls.Add(_draftOrReplyNoteBox);
 
-            // 5. Core AI Action Buttons Grid
-            int gridTop = draftSectionTop + 90;
-            int colW = (innerW - 8) / 2;
-
-            _writeReplyBtn = CreateFlatButton("✨ Write Context Reply", new Point(pad, gridTop), new Size(colW, 34), GoldHighlightBg, GoldAccent);
+            // 5. Core AI Action Buttons (Fluid 2-col and 4-col TableLayoutPanels)
+            int row1Top = draftSectionTop + 96;
+            var row1Grid = CreateFluidGrid(2, new Point(pad, row1Top), new Size(innerW, 36), AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right);
+            _writeReplyBtn = CreateFluidButton("✨ Write Context Reply", GoldHighlightBg, GoldAccent, new Padding(0, 0, 4, 0));
             _writeReplyBtn.Font = new Font("Segoe UI Semibold", 9.0f, FontStyle.Bold);
             _writeReplyBtn.FlatAppearance.BorderColor = GoldAccent;
             _writeReplyBtn.Click += async (s, e) => await RunActionAsync("write-reply");
-            Controls.Add(_writeReplyBtn);
+            row1Grid.Controls.Add(_writeReplyBtn, 0, 0);
 
-            _improveBtn = CreateFlatButton("✦ Improve Message", new Point(pad + colW + 8, gridTop), new Size(colW, 34), CardBg, TextPrimary);
+            _improveBtn = CreateFluidButton("✦ Improve Message", CardBg, TextPrimary, new Padding(4, 0, 0, 0));
             _improveBtn.Font = new Font("Segoe UI Semibold", 9.0f, FontStyle.Bold);
             _improveBtn.Click += async (s, e) => await RunActionAsync("improve");
-            Controls.Add(_improveBtn);
+            row1Grid.Controls.Add(_improveBtn, 1, 0);
+            Controls.Add(row1Grid);
 
-            int row2 = gridTop + 40;
-            var grammarBtn = CreateFlatButton("✓ Fix Spelling & Grammar", new Point(pad, row2), new Size(colW, 31), CardBg, TextPrimary);
+            int row2Top = row1Top + 42;
+            var row2Grid = CreateFluidGrid(2, new Point(pad, row2Top), new Size(innerW, 33), AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right);
+            var grammarBtn = CreateFluidButton("✓ Fix Spelling & Grammar", CardBg, TextPrimary, new Padding(0, 0, 4, 0));
             grammarBtn.Click += async (s, e) => await RunActionAsync("grammar");
-            Controls.Add(grammarBtn);
+            row2Grid.Controls.Add(grammarBtn, 0, 0);
 
-            var rephraseBtn = CreateFlatButton("↻ Rephrase Smoothly", new Point(pad + colW + 8, row2), new Size(colW, 31), CardBg, TextPrimary);
+            var rephraseBtn = CreateFluidButton("↻ Rephrase Smoothly", CardBg, TextPrimary, new Padding(4, 0, 0, 0));
             rephraseBtn.Click += async (s, e) => await RunActionAsync("rephrase");
-            Controls.Add(rephraseBtn);
+            row2Grid.Controls.Add(rephraseBtn, 1, 0);
+            Controls.Add(row2Grid);
 
-            int row3 = row2 + 37;
-            int quarterW = (innerW - 18) / 4;
-            var shorterBtn = CreateFlatButton("↓ Shorter", new Point(pad, row3), new Size(quarterW, 29), CardBg, TextPrimary);
+            int row3Top = row2Top + 39;
+            var row3Grid = CreateFluidGrid(4, new Point(pad, row3Top), new Size(innerW, 31), AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right);
+            var shorterBtn = CreateFluidButton("↓ Shorter", CardBg, TextPrimary, new Padding(0, 0, 3, 0));
             shorterBtn.Click += async (s, e) => await RunActionAsync("shorter");
-            Controls.Add(shorterBtn);
+            row3Grid.Controls.Add(shorterBtn, 0, 0);
 
-            var longerBtn = CreateFlatButton("↑ Longer", new Point(pad + quarterW + 6, row3), new Size(quarterW, 29), CardBg, TextPrimary);
+            var longerBtn = CreateFluidButton("↑ Longer", CardBg, TextPrimary, new Padding(3, 0, 3, 0));
             longerBtn.Click += async (s, e) => await RunActionAsync("longer");
-            Controls.Add(longerBtn);
+            row3Grid.Controls.Add(longerBtn, 1, 0);
 
-            var friendlierBtn = CreateFlatButton("☺ Friendly", new Point(pad + (quarterW + 6) * 2, row3), new Size(quarterW, 29), CardBg, TextPrimary);
+            var friendlierBtn = CreateFluidButton("☺ Friendly", CardBg, TextPrimary, new Padding(3, 0, 3, 0));
             friendlierBtn.Click += async (s, e) => await RunActionAsync("friendlier");
-            Controls.Add(friendlierBtn);
+            row3Grid.Controls.Add(friendlierBtn, 2, 0);
 
-            var formalBtn = CreateFlatButton("👔 Formal", new Point(pad + (quarterW + 6) * 3, row3), new Size(quarterW, 29), CardBg, TextPrimary);
+            var formalBtn = CreateFluidButton("👔 Formal", CardBg, TextPrimary, new Padding(3, 0, 0, 0));
             formalBtn.Click += async (s, e) => await RunActionAsync("formal");
-            Controls.Add(formalBtn);
+            row3Grid.Controls.Add(formalBtn, 3, 0);
+            Controls.Add(row3Grid);
 
-            // Translate Row
-            int row4 = row3 + 35;
+            // Translate Row (Fluid 3-column TableLayoutPanel)
+            int row4Top = row3Top + 38;
+            var transGrid = new TableLayoutPanel
+            {
+                ColumnCount = 3,
+                RowCount = 1,
+                Location = new Point(pad, row4Top),
+                Size = new Size(innerW, 31),
+                BackColor = Color.Transparent,
+                Margin = new Padding(0),
+                Padding = new Padding(0),
+                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
+            };
+            transGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 96f));
+            transGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 55f));
+            transGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 45f));
+            transGrid.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
+
             var transLabel = new Label
             {
                 Text = "🌐 Translate:",
                 ForeColor = TextMuted,
-                Location = new Point(pad, row4 + 5),
-                Size = new Size(105, 22),
-                AutoSize = false
+                Dock = DockStyle.Fill,
+                TextAlign = ContentAlignment.MiddleLeft,
+                UseMnemonic = false
             };
-            Controls.Add(transLabel);
+            transGrid.Controls.Add(transLabel, 0, 0);
 
             _langCombo = new ComboBox
             {
@@ -1592,34 +1670,35 @@ namespace ZenWriteDesktop
                 BackColor = InputBg,
                 ForeColor = TextPrimary,
                 FlatStyle = FlatStyle.Flat,
-                Location = new Point(pad + 108, row4 + 2),
-                Size = new Size(200, 26)
+                Dock = DockStyle.Fill,
+                Margin = new Padding(4, 3, 8, 2)
             };
             _langCombo.Items.AddRange(new object[] { "English", "Spanish", "French", "German", "Arabic", "Hindi", "Malayalam", "Japanese", "Chinese" });
             _langCombo.SelectedIndex = 0;
-            Controls.Add(_langCombo);
+            transGrid.Controls.Add(_langCombo, 1, 0);
 
-            var transBtn = CreateFlatButton("Translate", new Point(pad + 316, row4), new Size(innerW - 316, 29), CardBg, GoldAccent);
-            transBtn.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            var transBtn = CreateFluidButton("Translate", CardBg, GoldAccent, new Padding(0));
             transBtn.Click += async (s, e) => await RunActionAsync("translate");
-            Controls.Add(transBtn);
+            transGrid.Controls.Add(transBtn, 2, 0);
+            Controls.Add(transGrid);
 
-            // 6. AI Output Preview Area (Flexes vertically & horizontally on resize!)
-            int outTop = row4 + 35;
+            // 6. AI Output Preview Area (Flexes vertically & horizontally on resize)
+            int outTop = row4Top + 38;
             _statusLabel = new Label
             {
                 Text = "AI Suggested WhatsApp Message:",
                 ForeColor = GoldAccent,
                 Font = new Font("Segoe UI Semibold", 8.5f, FontStyle.Bold),
                 Location = new Point(pad, outTop),
-                Size = new Size(innerW, 18),
+                Size = new Size(innerW, 20),
+                UseMnemonic = false,
                 Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
             };
             Controls.Add(_statusLabel);
 
-            int footerHeight = 82;
-            int outBoxTop = outTop + 20;
-            int outBoxHeight = Height - outBoxTop - footerHeight - 10;
+            int footerHeight = 86;
+            int outBoxTop = outTop + 22;
+            int outBoxHeight = Height - outBoxTop - footerHeight - 12;
 
             _outputBox = new TextBox
             {
@@ -1628,9 +1707,9 @@ namespace ZenWriteDesktop
                 BackColor = InputBg,
                 ForeColor = TextPrimary,
                 BorderStyle = BorderStyle.FixedSingle,
-                Font = new Font("Segoe UI", 9.5f),
+                Font = new Font("Segoe UI", 9.75f),
                 Location = new Point(pad, outBoxTop),
-                Size = new Size(innerW, Math.Max(80, outBoxHeight)),
+                Size = new Size(innerW, Math.Max(84, outBoxHeight)),
                 Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right
             };
             Controls.Add(_outputBox);
@@ -1642,9 +1721,9 @@ namespace ZenWriteDesktop
                 BackColor = InputBg,
                 ForeColor = TextPrimary,
                 BorderStyle = BorderStyle.FixedSingle,
-                Font = new Font("Segoe UI", 8.75f),
+                Font = new Font("Segoe UI", 9.0f),
                 Location = new Point(pad, steerTop + 2),
-                Size = new Size(innerW - 92, 24),
+                Size = new Size(innerW - 102, 26),
                 Anchor = AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right
             };
             _steerBox.KeyDown += async (s, e) =>
@@ -1658,20 +1737,20 @@ namespace ZenWriteDesktop
             };
             Controls.Add(_steerBox);
 
-            var steerBtn = CreateFlatButton("Refine ↵", new Point(Width - pad - 84, steerTop), new Size(84, 26), CardBg, GoldAccent);
+            var steerBtn = CreateFlatButton("Refine ↵", new Point(Width - pad - 94, steerTop), new Size(94, 28), CardBg, GoldAccent);
             steerBtn.Anchor = AnchorStyles.Bottom | AnchorStyles.Right;
             steerBtn.Click += async (s, e) => await TriggerCustomSteerAsync();
             Controls.Add(steerBtn);
 
             // 8. Bottom Primary Action Footer (Pinned to bottom)
-            int footerTop = steerTop + 34;
-            _insertBtn = CreateFlatButton("✓ Insert into WhatsApp", new Point(pad, footerTop), new Size(innerW - 184, 36), GoldAccent, Color.FromArgb(16, 18, 22));
+            int footerTop = steerTop + 36;
+            _insertBtn = CreateFlatButton("✓ Insert into WhatsApp", new Point(pad, footerTop), new Size(innerW - 204, 38), GoldAccent, Color.FromArgb(16, 18, 22));
             _insertBtn.Font = new Font("Segoe UI", 9.5f, FontStyle.Bold);
             _insertBtn.Anchor = AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
             _insertBtn.Click += (s, e) => InsertResultIntoWhatsApp();
             Controls.Add(_insertBtn);
 
-            _copyBtn = CreateFlatButton("📋 Copy", new Point(Width - pad - 176, footerTop), new Size(84, 36), CardBg, TextPrimary);
+            _copyBtn = CreateFlatButton("📋 Copy", new Point(Width - pad - 196, footerTop), new Size(94, 38), CardBg, TextPrimary);
             _copyBtn.Anchor = AnchorStyles.Bottom | AnchorStyles.Right;
             _copyBtn.Click += (s, e) =>
             {
@@ -1684,11 +1763,13 @@ namespace ZenWriteDesktop
             };
             Controls.Add(_copyBtn);
 
-            _undoBtn = CreateFlatButton("↶ Undo", new Point(Width - pad - 84, footerTop), new Size(84, 36), CardBg, TextMuted);
+            _undoBtn = CreateFlatButton("↶ Undo", new Point(Width - pad - 94, footerTop), new Size(94, 38), CardBg, TextMuted);
             _undoBtn.Anchor = AnchorStyles.Bottom | AnchorStyles.Right;
             _undoBtn.Enabled = false;
             _undoBtn.Click += (s, e) => UndoLastInsert();
             Controls.Add(_undoBtn);
+
+            ResumeLayout(true);
         }
 
         private async Task TriggerCustomSteerAsync()
@@ -1706,6 +1787,27 @@ namespace ZenWriteDesktop
             await RunActionAsync("custom", instruction);
         }
 
+        private static Button CreateFluidButton(string text, Color backColor, Color foreColor, Padding margin)
+        {
+            var btn = new Button
+            {
+                Text = text,
+                Dock = DockStyle.Fill,
+                Margin = margin,
+                BackColor = backColor,
+                ForeColor = foreColor,
+                FlatStyle = FlatStyle.Flat,
+                Cursor = Cursors.Hand,
+                UseVisualStyleBackColor = false,
+                UseMnemonic = false
+            };
+            btn.FlatAppearance.BorderColor = BorderColor;
+            btn.FlatAppearance.BorderSize = 1;
+            btn.FlatAppearance.MouseOverBackColor = backColor == CardBg ? CardHoverBg : backColor;
+            btn.FlatAppearance.MouseDownBackColor = Color.FromArgb(48, 56, 70);
+            return btn;
+        }
+
         private static Button CreateFlatButton(string text, Point location, Size size, Color backColor, Color foreColor)
         {
             var btn = new Button
@@ -1717,10 +1819,13 @@ namespace ZenWriteDesktop
                 ForeColor = foreColor,
                 FlatStyle = FlatStyle.Flat,
                 Cursor = Cursors.Hand,
-                UseVisualStyleBackColor = false
+                UseVisualStyleBackColor = false,
+                UseMnemonic = false
             };
             btn.FlatAppearance.BorderColor = BorderColor;
             btn.FlatAppearance.BorderSize = 1;
+            btn.FlatAppearance.MouseOverBackColor = backColor == CardBg ? CardHoverBg : backColor;
+            btn.FlatAppearance.MouseDownBackColor = Color.FromArgb(48, 56, 70);
             return btn;
         }
 
@@ -2121,6 +2226,8 @@ namespace ZenWriteDesktop
             _trackTimer = new System.Windows.Forms.Timer { Interval = 150 };
             _trackTimer.Tick += (s, e) =>
             {
+                if (_popoverForm.IsResizing) return;
+
                 if (!initialShown)
                 {
                     initialShown = true;
@@ -2130,9 +2237,14 @@ namespace ZenWriteDesktop
                 {
                     ShowPopoverOnScreen();
                 }
-                UpdateWandDockPosition();
 
                 _tickCounter++;
+                int dockModulo = _popoverForm.Visible ? 5 : 3;
+                if (_tickCounter % dockModulo == 0)
+                {
+                    UpdateWandDockPosition();
+                }
+
                 if (_tickCounter % 12 == 0 && _popoverForm.Visible)
                 {
                     IntPtr target = _lastTargetHwnd;
