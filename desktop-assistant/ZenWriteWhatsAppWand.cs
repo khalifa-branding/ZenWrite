@@ -689,7 +689,24 @@ namespace ZenWriteDesktop
             if (hWnd == IntPtr.Zero || !NativeMethods.IsWindowVisible(hWnd) || NativeMethods.IsIconic(hWnd))
                 return false;
 
+            NativeMethods.RECT r;
+            if (!NativeMethods.GetWindowRect(hWnd, out r))
+                return false;
+
+            int w = r.Right - r.Left;
+            int h = r.Bottom - r.Top;
+            // Must be a real, visible main application window on screen (never a 0x0 helper HWND)
+            if (w < 350 || h < 300 || r.Right < 150 || r.Bottom < 150)
+                return false;
+
             title = NativeMethods.GetWindowTitle(hWnd);
+            if (string.IsNullOrWhiteSpace(title))
+                return false;
+
+            // Never match our own ZenWrite window
+            if (title.IndexOf("ZenWrite", StringComparison.OrdinalIgnoreCase) >= 0)
+                return false;
+
             uint pid;
             NativeMethods.GetWindowThreadProcessId(hWnd, out pid);
             if (pid != 0)
@@ -704,14 +721,17 @@ namespace ZenWriteDesktop
                 catch { }
             }
 
-            // Exclude our own ZenWrite process
             if (procName.IndexOf("ZenWrite", StringComparison.OrdinalIgnoreCase) >= 0)
                 return false;
 
-            if (title.IndexOf("WhatsApp", StringComparison.OrdinalIgnoreCase) >= 0)
+            // Match actual WhatsApp Desktop app window or WhatsApp Web browser window
+            if (procName.IndexOf("WhatsApp", StringComparison.OrdinalIgnoreCase) >= 0 &&
+                title.IndexOf("WhatsApp", StringComparison.OrdinalIgnoreCase) >= 0)
                 return true;
 
-            if (procName.IndexOf("WhatsApp", StringComparison.OrdinalIgnoreCase) >= 0)
+            if (title.Equals("WhatsApp", StringComparison.OrdinalIgnoreCase) ||
+                title.IndexOf("WhatsApp Web", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                Regex.IsMatch(title, @"^\(\d+\)\s*WhatsApp", RegexOptions.IgnoreCase))
                 return true;
 
             return false;
@@ -1084,6 +1104,7 @@ namespace ZenWriteDesktop
         public FloatingWandForm(Action onWandClicked)
         {
             _onWandClicked = onWandClicked;
+            AutoScaleMode = AutoScaleMode.None;
             FormBorderStyle = FormBorderStyle.None;
             ShowInTaskbar = false;
             TopMost = true;
@@ -1258,32 +1279,33 @@ namespace ZenWriteDesktop
 
         public PopoverForm()
         {
+            AutoScaleMode = AutoScaleMode.None;
             FormBorderStyle = FormBorderStyle.None;
             StartPosition = FormStartPosition.Manual;
+            Font = new Font("Segoe UI", 9.0f, FontStyle.Regular);
             Size = new Size(480, 675);
             MinimumSize = new Size(440, 620);
             TopMost = true;
             BackColor = SurfaceBg;
             ForeColor = TextPrimary;
-            Font = new Font("Segoe UI", 9.0f, FontStyle.Regular);
             DoubleBuffered = true;
             KeyPreview = true;
 
             BuildUI();
         }
 
-        // Allow native borderless resizing via bottom-right corner grip
+        // Allow native borderless resizing via bottom-right corner grip (64-bit safe)
         protected override void WndProc(ref Message m)
         {
             const int WM_NCHITTEST = 0x0084;
             const int HTBOTTOMRIGHT = 17;
             base.WndProc(ref m);
-            if (m.Msg == WM_NCHITTEST && (int)m.Result == 1)
+            if (m.Msg == WM_NCHITTEST && m.Result.ToInt64() == 1L)
             {
                 Point pos = PointToClient(Cursor.Position);
                 if (pos.X >= Width - 16 && pos.Y >= Height - 16)
                 {
-                    m.Result = (IntPtr)HTBOTTOMRIGHT;
+                    m.Result = new IntPtr(HTBOTTOMRIGHT);
                 }
             }
         }
@@ -1702,19 +1724,50 @@ namespace ZenWriteDesktop
             return btn;
         }
 
-        public void OpenWithSnapshot(WhatsAppContextSnapshot snapshot, Point anchorScreenPos)
+        public void ShowImmediately(Point anchorScreenPos)
         {
-            ApplySnapshotToUI(snapshot, true);
-
             Screen scr = Screen.FromPoint(anchorScreenPos);
             Rectangle work = scr.WorkingArea;
-            int x = Math.Min(Math.Max(work.Left + 8, anchorScreenPos.X - Width + 36), work.Right - Width - 8);
-            int y = Math.Min(Math.Max(work.Top + 8, anchorScreenPos.Y - Height - 8), work.Bottom - Height - 8);
-            Location = new Point(x, y);
+            int x = Math.Min(Math.Max(work.Left + 12, anchorScreenPos.X - Width + 36), work.Right - Width - 12);
+            int y = Math.Min(Math.Max(work.Top + 12, anchorScreenPos.Y - Height - 12), work.Bottom - Height - 12);
+
+            if (!Visible)
+            {
+                Location = new Point(x, y);
+            }
+
+            if (WindowState == FormWindowState.Minimized)
+            {
+                WindowState = FormWindowState.Normal;
+            }
 
             Show();
+            TopMost = false;
+            TopMost = true;
+            BringToFront();
+            NativeMethods.SetForegroundWindow(Handle);
             Activate();
             _draftOrReplyNoteBox.Focus();
+        }
+
+        public void OpenWithSnapshot(WhatsAppContextSnapshot snapshot, Point anchorScreenPos)
+        {
+            ShowImmediately(anchorScreenPos);
+            if (snapshot != null)
+            {
+                ApplySnapshotToUI(snapshot, true);
+            }
+        }
+
+        public void ApplyAsyncSnapshot(WhatsAppContextSnapshot snapshot, bool updateDraft)
+        {
+            if (IsDisposed) return;
+            if (InvokeRequired)
+            {
+                BeginInvoke(new Action(() => ApplySnapshotToUI(snapshot, updateDraft)));
+                return;
+            }
+            ApplySnapshotToUI(snapshot, updateDraft);
         }
 
         public void RefreshContextNow(bool forceDraftUpdate = false)
@@ -2061,57 +2114,65 @@ namespace ZenWriteDesktop
             };
 
             Rectangle work = Screen.PrimaryScreen.WorkingArea;
-            _wandForm.Location = new Point(work.Right - 90, work.Bottom - 90);
+            _wandForm.Location = new Point(work.Right - 70, work.Bottom - 70);
             _wandForm.Show();
 
-            _trackTimer = new System.Windows.Forms.Timer { Interval = 200 };
+            bool initialShown = false;
+            _trackTimer = new System.Windows.Forms.Timer { Interval = 150 };
             _trackTimer.Tick += (s, e) =>
             {
+                if (!initialShown)
+                {
+                    initialShown = true;
+                    ShowPopoverOnScreen();
+                }
                 if (_showEvent != null && _showEvent.WaitOne(0))
                 {
                     ShowPopoverOnScreen();
                 }
                 UpdateWandDockPosition();
 
-                // Every ~1.6 seconds while popover is visible, live-sync active WhatsApp chat context!
                 _tickCounter++;
-                if (_tickCounter % 8 == 0 && _popoverForm.Visible)
+                if (_tickCounter % 12 == 0 && _popoverForm.Visible)
                 {
-                    _popoverForm.LiveBackgroundSync(_lastTargetHwnd);
+                    IntPtr target = _lastTargetHwnd;
+                    Task.Run(() =>
+                    {
+                        var fresh = WhatsAppInspector.CaptureSnapshot(target);
+                        _popoverForm.ApplyAsyncSnapshot(fresh, false);
+                    });
                 }
             };
             _trackTimer.Start();
-
-            ShowPopoverOnScreen();
         }
 
         private void ShowPopoverOnScreen()
         {
             try
             {
-                IntPtr waHwnd = WhatsAppInspector.FindVisibleWhatsAppWindow();
-                if (waHwnd != IntPtr.Zero)
+                Rectangle work = Screen.PrimaryScreen.WorkingArea;
+                if (!_wandForm.Visible ||
+                    _wandForm.Left < work.Left ||
+                    _wandForm.Top < work.Top ||
+                    _wandForm.Right > work.Right + 20 ||
+                    _wandForm.Bottom > work.Bottom + 20)
                 {
-                    _lastTargetHwnd = waHwnd;
-                }
-                else
-                {
-                    IntPtr fg = NativeMethods.GetForegroundWindow();
-                    if (fg != IntPtr.Zero && fg != _wandForm.Handle && fg != _popoverForm.Handle)
-                    {
-                        _lastTargetHwnd = fg;
-                    }
-                }
-
-                if (!_wandForm.Visible)
-                {
-                    Rectangle work = Screen.PrimaryScreen.WorkingArea;
-                    _wandForm.Location = new Point(work.Right - 90, work.Bottom - 90);
+                    _wandForm.Location = new Point(work.Right - 70, work.Bottom - 70);
                     _wandForm.Show();
                 }
 
-                var snapshot = WhatsAppInspector.CaptureSnapshot(_lastTargetHwnd);
-                _popoverForm.OpenWithSnapshot(snapshot, _wandForm.Location);
+                // 1. Show the Popover Window IMMEDIATELY (0ms latency, never blocked by UIA!)
+                _popoverForm.ShowImmediately(_wandForm.Location);
+
+                // 2. Capture WhatsApp Desktop context asynchronously in the background
+                IntPtr preferred = _lastTargetHwnd;
+                Task.Run(() =>
+                {
+                    IntPtr waHwnd = WhatsAppInspector.FindVisibleWhatsAppWindow();
+                    IntPtr target = waHwnd != IntPtr.Zero ? waHwnd : preferred;
+                    var snapshot = WhatsAppInspector.CaptureSnapshot(target);
+                    _popoverForm.ApplyAsyncSnapshot(snapshot, true);
+                });
             }
             catch { }
         }
@@ -2120,16 +2181,7 @@ namespace ZenWriteDesktop
         {
             try
             {
-                IntPtr fg = NativeMethods.GetForegroundWindow();
-                if (fg != IntPtr.Zero && fg != _wandForm.Handle && fg != _popoverForm.Handle)
-                {
-                    string title, procName;
-                    if (WhatsAppInspector.IsWhatsAppWindow(fg, out title, out procName))
-                    {
-                        _lastTargetHwnd = fg;
-                    }
-                }
-
+                Rectangle work = Screen.PrimaryScreen.WorkingArea;
                 IntPtr waHwnd = WhatsAppInspector.FindVisibleWhatsAppWindow();
                 if (waHwnd != IntPtr.Zero)
                 {
@@ -2139,6 +2191,9 @@ namespace ZenWriteDesktop
                     {
                         int baseX = r.Right - 118 + _wandForm.ManualOffset.X;
                         int baseY = r.Bottom - 56 + _wandForm.ManualOffset.Y;
+                        // Clamp strictly inside screen working area so it never goes off-screen!
+                        baseX = Math.Min(Math.Max(work.Left + 10, baseX), work.Right - _wandForm.Width - 10);
+                        baseY = Math.Min(Math.Max(work.Top + 10, baseY), work.Bottom - _wandForm.Height - 10);
                         Point newLoc = new Point(baseX, baseY);
 
                         if (_wandForm.Location != newLoc)
@@ -2155,6 +2210,10 @@ namespace ZenWriteDesktop
 
                 if (_alwaysShowAllApps)
                 {
+                    if (_wandForm.Left < work.Left || _wandForm.Top < work.Top)
+                    {
+                        _wandForm.Location = new Point(work.Right - 70, work.Bottom - 70);
+                    }
                     if (!_wandForm.Visible)
                     {
                         _wandForm.Show();
@@ -2223,21 +2282,28 @@ namespace ZenWriteDesktop
         [STAThread]
         private static void Main()
         {
-            bool createdNew;
-            var showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, "ZenWrite_WhatsApp_Wand_Show_Event");
-            using (new Mutex(true, "ZenWrite_WhatsApp_Desktop_Wand_SingleInstance", out createdNew))
+            try
             {
-                if (!createdNew)
+                int currentPid = Process.GetCurrentProcess().Id;
+                foreach (Process p in Process.GetProcessesByName("ZenWrite-WhatsApp-Wand"))
                 {
-                    showEvent.Set();
-                    return;
+                    if (p.Id != currentPid)
+                    {
+                        try
+                        {
+                            p.Kill();
+                            p.WaitForExit(600);
+                        }
+                        catch { }
+                    }
                 }
-
-                NativeMethods.SetProcessDPIAware();
-                Application.EnableVisualStyles();
-                Application.SetCompatibleTextRenderingDefault(false);
-                Application.Run(new TrayApplicationContext(showEvent));
             }
+            catch { }
+
+            NativeMethods.SetProcessDPIAware();
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+            Application.Run(new TrayApplicationContext(null));
         }
     }
 }
