@@ -501,11 +501,12 @@ function parseApiKeys(raw) {
 
 function getModelLadder(selectedModel) {
   const defaultLadder = [
-    "gemini-2.5-flash",
-    "gemini-2.5-flash-lite",
     "gemini-3.5-flash-lite",
-    "gemini-2.0-flash",
-    "gemini-2.5-pro"
+    "gemini-3.8-flash",
+    "gemini-3.6-flash",
+    "gemini-3.5-flash",
+    "gemini-2.5-flash",
+    "gemini-2.5-flash-lite"
   ];
   const m = (selectedModel || "auto").trim();
   if (!m || m === "auto" || m === "gemini-3.6-flash" || m === "gemini-1.5-flash" || m === "gemini-pro") {
