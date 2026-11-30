@@ -5,7 +5,39 @@
 
 (function initZenWriteInlineAssistant() {
   if (window.__ZENWRITE_INLINE_LOADED__) return;
+  // Skip non-HTML documents (SVG, XML, PDF viewers)
+  if (document.contentType && !document.contentType.toLowerCase().includes("html")) return;
   window.__ZENWRITE_INLINE_LOADED__ = true;
+
+  function isRuntimeAlive() {
+    try {
+      return Boolean(typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.id);
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function safeSendMessage(payload) {
+    if (!isRuntimeAlive()) {
+      return Promise.resolve({ __contextInvalidated: true });
+    }
+    try {
+      const maybePromise = chrome.runtime.sendMessage(payload);
+      if (maybePromise && typeof maybePromise.then === "function") {
+        return maybePromise.catch((err) => {
+          const msg = (err && err.message) ? err.message : String(err || "");
+          if (/Extension context invalidated|Receiving end does not exist|message port closed/i.test(msg)) {
+            return { __contextInvalidated: true, error: msg };
+          }
+          return { ok: false, error: msg || "Extension communication error." };
+        });
+      }
+      return Promise.resolve(maybePromise);
+    } catch (err) {
+      const msg = (err && err.message) ? err.message : String(err || "");
+      return Promise.resolve({ __contextInvalidated: true, error: msg });
+    }
+  }
 
   // Never inject the inline wand inside ZenWrite itself
   const isZenWriteApp = () => {
@@ -66,7 +98,7 @@
   }
 
   function isElementVisible(el) {
-    if (!el || !el.isConnected) return false;
+    if (!el || el.nodeType !== 1 || !el.isConnected || typeof el.getBoundingClientRect !== "function") return false;
     const rect = el.getBoundingClientRect();
     if (rect.width < 12 || rect.height < 12) return false;
     const style = window.getComputedStyle(el);
@@ -84,20 +116,29 @@
 
   function detectDarkTheme(anchorEl) {
     // Walk up from anchor element to find first opaque background color
-    let node = anchorEl;
-    while (node && node !== document.documentElement) {
-      const bg = parseRgb(window.getComputedStyle(node).backgroundColor);
-      if (bg) {
-        const luminance = (0.299 * bg.r + 0.587 * bg.g + 0.114 * bg.b) / 255;
-        return luminance < 0.45;
-      }
+    let node = (anchorEl && anchorEl.nodeType === 1) ? anchorEl : null;
+    while (node && node.nodeType === 1 && node !== document.documentElement) {
+      try {
+        const bg = parseRgb(window.getComputedStyle(node).backgroundColor);
+        if (bg) {
+          const luminance = (0.299 * bg.r + 0.587 * bg.g + 0.114 * bg.b) / 255;
+          return luminance < 0.45;
+        }
+      } catch (e) {}
       node = node.parentElement;
     }
-    const bodyBg = parseRgb(window.getComputedStyle(document.body).backgroundColor);
-    if (bodyBg) {
-      return ((0.299 * bodyBg.r + 0.587 * bodyBg.g + 0.114 * bodyBg.b) / 255) < 0.45;
+    if (document.body && document.body.nodeType === 1) {
+      try {
+        const bodyBg = parseRgb(window.getComputedStyle(document.body).backgroundColor);
+        if (bodyBg) {
+          return ((0.299 * bodyBg.r + 0.587 * bodyBg.g + 0.114 * bodyBg.b) / 255) < 0.45;
+        }
+      } catch (e) {}
+      if (document.body.classList && document.body.classList.contains("dark")) {
+        return true;
+      }
     }
-    if (document.body.classList.contains("dark") || document.documentElement.getAttribute("data-theme") === "dark") {
+    if (document.documentElement && document.documentElement.getAttribute("data-theme") === "dark") {
       return true;
     }
     return window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
@@ -1764,7 +1805,7 @@
       const settingsBtn = popoverEl.querySelector(".zw-settings-btn");
       if (settingsBtn) {
         settingsBtn.onclick = () => {
-          chrome.runtime.sendMessage({ type: "OPEN_EXTENSION_SETTINGS" }).catch(() => {});
+          safeSendMessage({ type: "OPEN_EXTENSION_SETTINGS" });
           closePopover();
         };
       }
@@ -1901,7 +1942,7 @@
     renderLoadingPanel(actionLabel);
 
     const requestToken = activePopoverState;
-    chrome.runtime.sendMessage({
+    safeSendMessage({
       type: "RUN_INLINE_AI",
       action: actionId,
       draftText,
@@ -1914,14 +1955,18 @@
     }).then((response) => {
       // Guard against popover being closed or switched while waiting
       if (activePopoverState !== requestToken) return;
+      if (response && response.__contextInvalidated) {
+        renderResultPanel({
+          ok: false,
+          error: "ZenWrite AI was just updated or reloaded. Please refresh this tab (F5) once to reconnect."
+        });
+        return;
+      }
       if (!response) {
         renderResultPanel({ ok: false, error: "No response from ZenWrite background service." });
         return;
       }
       renderResultPanel(response);
-    }).catch((err) => {
-      if (activePopoverState !== requestToken) return;
-      renderResultPanel({ ok: false, error: err?.message || "Extension communication error. Try reloading the tab." });
     });
   }
 
@@ -2017,15 +2062,15 @@
   // =========================================================================
 
   function isEligibleUniversalField(el) {
-    if (!el || !isElementVisible(el)) return false;
-    if (el.closest("#zenwrite-overlay-modal, #zenwrite-inline-portal-host")) return false;
+    if (!el || el.nodeType !== 1 || !isElementVisible(el)) return false;
+    if (typeof el.closest === "function" && el.closest("#zenwrite-overlay-modal, #zenwrite-inline-portal-host")) return false;
     if (el.tagName === "TEXTAREA") {
       const rect = el.getBoundingClientRect();
       return rect.width >= 160 && rect.height >= 44 && !el.readOnly && !el.disabled;
     }
-    if (el.isContentEditable || el.getAttribute("contenteditable") === "true") {
+    if (el.isContentEditable || (typeof el.getAttribute === "function" && el.getAttribute("contenteditable") === "true")) {
       const rect = el.getBoundingClientRect();
-      const role = (el.getAttribute("role") || "").toLowerCase();
+      const role = (typeof el.getAttribute === "function" ? (el.getAttribute("role") || "") : "").toLowerCase();
       if (role === "searchbox" || role === "combobox") return false;
       return rect.width >= 160 && rect.height >= 30;
     }
@@ -2111,32 +2156,38 @@
 
   // Load settings & watch for live changes from Extension Popup
   function loadSettingsAndStart() {
-    chrome.runtime.sendMessage({ type: "GET_INLINE_SETTINGS" }).then((res) => {
-      if (res) {
+    if (!isRuntimeAlive()) return;
+    safeSendMessage({ type: "GET_INLINE_SETTINGS" }).then((res) => {
+      if (res && !res.__contextInvalidated && res.ok !== false) {
         settings = { ...settings, ...res };
       }
       scheduleScan();
-    }).catch(() => {
-      scheduleScan();
     });
 
-    if (chrome.storage && chrome.storage.onChanged) {
-      chrome.storage.onChanged.addListener((changes, area) => {
-        if (area !== "local") return;
-        if (changes.inlineWandEnabled) settings.inlineWandEnabled = changes.inlineWandEnabled.newValue !== false;
-        if (changes.universalWandEnabled) settings.universalWandEnabled = changes.universalWandEnabled.newValue !== false;
-        if (changes.disabledHosts) settings.disabledHosts = changes.disabledHosts.newValue || [];
-        if (!isHostEnabled() || !settings.inlineWandEnabled) {
-          cleanupAllMounted();
-        } else {
-          scheduleScan();
-        }
-      });
-    }
+    try {
+      if (chrome && chrome.storage && chrome.storage.onChanged) {
+        chrome.storage.onChanged.addListener((changes, area) => {
+          if (!isRuntimeAlive()) return;
+          if (area !== "local") return;
+          if (changes.inlineWandEnabled) settings.inlineWandEnabled = changes.inlineWandEnabled.newValue !== false;
+          if (changes.universalWandEnabled) settings.universalWandEnabled = changes.universalWandEnabled.newValue !== false;
+          if (changes.disabledHosts) settings.disabledHosts = changes.disabledHosts.newValue || [];
+          if (!isHostEnabled() || !settings.inlineWandEnabled) {
+            cleanupAllMounted();
+          } else {
+            scheduleScan();
+          }
+        });
+      }
+    } catch (e) {}
   }
 
   // Watch SPA route changes / chat switching (WhatsApp Web, Gmail, Outlook, LinkedIn, Slack, Telegram)
   const observer = new MutationObserver(() => {
+    if (!isRuntimeAlive()) {
+      observer.disconnect();
+      return;
+    }
     if (activePopoverState && (!activePopoverState.editor.isConnected || !activePopoverState.button.isConnected)) {
       closePopover();
     }
@@ -2150,6 +2201,7 @@
     loadSettingsAndStart();
   } else {
     document.addEventListener("DOMContentLoaded", () => {
+      if (!document.body) return;
       observer.observe(document.body, { childList: true, subtree: true });
       loadSettingsAndStart();
     });

@@ -11,57 +11,64 @@ const DEFAULT_SETTINGS = {
 };
 
 // Listen for extension installation to register context menus
+function createMenuSafe(opts) {
+  chrome.contextMenus.create(opts, () => {
+    void chrome.runtime.lastError;
+  });
+}
+
 chrome.runtime.onInstalled.addListener(() => {
   chrome.contextMenus.removeAll(() => {
-    chrome.contextMenus.create({
+    void chrome.runtime.lastError;
+    createMenuSafe({
       id: "zenwrite-parent",
       title: "ZenWrite AI Actions",
       contexts: ["selection", "editable"]
     });
 
-    chrome.contextMenus.create({
+    createMenuSafe({
       parentId: "zenwrite-parent",
       id: "zenwrite-counter-prompt",
       title: "🤖 Agent Counter-Prompt",
       contexts: ["selection", "editable"]
     });
 
-    chrome.contextMenus.create({
+    createMenuSafe({
       parentId: "zenwrite-parent",
       id: "zenwrite-perfect-prompt",
       title: "✨ 5-Part Master Prompt",
       contexts: ["selection", "editable"]
     });
 
-    chrome.contextMenus.create({
+    createMenuSafe({
       parentId: "zenwrite-parent",
       id: "zenwrite-grammar",
       title: "🪄 Correct Grammar",
       contexts: ["selection", "editable"]
     });
 
-    chrome.contextMenus.create({
+    createMenuSafe({
       parentId: "zenwrite-parent",
       id: "zenwrite-rephrase",
       title: "✍️ Rephrase Text",
       contexts: ["selection", "editable"]
     });
 
-    chrome.contextMenus.create({
+    createMenuSafe({
       parentId: "zenwrite-parent",
       id: "zenwrite-concise",
       title: "📄 Make Concise",
       contexts: ["selection", "editable"]
     });
 
-    chrome.contextMenus.create({
+    createMenuSafe({
       parentId: "zenwrite-parent",
       id: "zenwrite-expand",
       title: "📖 Elaborate / Expand",
       contexts: ["selection", "editable"]
     });
 
-    chrome.contextMenus.create({
+    createMenuSafe({
       parentId: "zenwrite-parent",
       id: "zenwrite-shorter",
       title: "✂️ Make Shorter",
@@ -69,7 +76,7 @@ chrome.runtime.onInstalled.addListener(() => {
     });
 
     // Change Tone parent
-    chrome.contextMenus.create({
+    createMenuSafe({
       parentId: "zenwrite-parent",
       id: "tone-parent",
       title: "🎭 Change Tone",
@@ -85,7 +92,7 @@ chrome.runtime.onInstalled.addListener(() => {
       { id: "tone-sarcastic", title: "😏 Sarcastic" }
     ];
     tones.forEach(t => {
-      chrome.contextMenus.create({
+      createMenuSafe({
         parentId: "tone-parent",
         id: t.id,
         title: t.title,
@@ -94,7 +101,7 @@ chrome.runtime.onInstalled.addListener(() => {
     });
 
     // Translate Parent
-    chrome.contextMenus.create({
+    createMenuSafe({
       parentId: "zenwrite-parent",
       id: "translate-parent",
       title: "🌐 Translate To",
@@ -110,7 +117,7 @@ chrome.runtime.onInstalled.addListener(() => {
       { id: "translate-ar", title: "🇸🇦 Arabic" }
     ];
     languages.forEach(l => {
-      chrome.contextMenus.create({
+      createMenuSafe({
         parentId: "translate-parent",
         id: l.id,
         title: l.title,
@@ -118,14 +125,14 @@ chrome.runtime.onInstalled.addListener(() => {
       });
     });
 
-    chrome.contextMenus.create({
+    createMenuSafe({
       parentId: "zenwrite-parent",
       id: "zenwrite-explain",
       title: "💡 Explain This",
       contexts: ["selection", "editable"]
     });
 
-    chrome.contextMenus.create({
+    createMenuSafe({
       parentId: "zenwrite-parent",
       id: "zenwrite-custom",
       title: "🤖 Run Custom Prompt...",

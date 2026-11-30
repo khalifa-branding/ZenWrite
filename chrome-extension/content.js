@@ -26,13 +26,24 @@ document.addEventListener("selectionchange", () => {
   }
 });
 function isInputOrEditable(el) {
-  if (!el) return false;
+  if (!el || el.nodeType !== 1) return false;
   return (
     el.tagName === "INPUT" ||
     el.tagName === "TEXTAREA" ||
     el.isContentEditable ||
-    el.getAttribute("contenteditable") === "true"
+    (typeof el.getAttribute === "function" && el.getAttribute("contenteditable") === "true")
   );
+}
+
+function safeContentSendMessage(payload) {
+  try {
+    if (typeof chrome === "undefined" || !chrome.runtime || !chrome.runtime.id) {
+      return Promise.resolve(null);
+    }
+    return chrome.runtime.sendMessage(payload).catch(() => null);
+  } catch (e) {
+    return Promise.resolve(null);
+  }
 }
 
 function getFullContext() {
@@ -225,12 +236,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     document.getElementById("zenwrite-footer-actions").style.display = "none";
 
     const fullContext = getFullContext();
-    chrome.runtime.sendMessage({
+    safeContentSendMessage({
       type: "RUN_CONTEXT_AWARE_AI",
       action: message.action,
       selectionText: message.selectionText,
       fullContext: fullContext
-    }).catch(err => console.warn("ZenWrite context-aware message failed:", err));
+    });
     return;
   }
 
@@ -281,12 +292,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       document.getElementById("zenwrite-custom-prompt").style.display = "none";
       document.getElementById("zenwrite-loading").style.display = "block";
 
-      chrome.runtime.sendMessage({
+      safeContentSendMessage({
         type: "RUN_CUSTOM_PROMPT_API",
         instruction: instruction,
         selectionText: message.selectionText,
         fullContext: getFullContext()
-      }).catch(err => console.warn("ZenWrite custom prompt message failed:", err));
+      });
     };
   } 
   
@@ -447,7 +458,7 @@ function replaceTextOnWebpage(original, proposed) {
 // Sync settings between the page and extension
 window.addEventListener("message", (event) => {
   if (event.data && event.data.type === "GET_EXTENSION_SETTINGS") {
-    chrome.runtime.sendMessage({ type: "FETCH_SETTINGS_FOR_PAGE" })
+    safeContentSendMessage({ type: "FETCH_SETTINGS_FOR_PAGE" })
       .then(response => {
         if (response && response.apiKey) {
           window.postMessage({
@@ -456,7 +467,6 @@ window.addEventListener("message", (event) => {
             aiModel: response.aiModel
           }, "*");
         }
-      })
-      .catch(err => console.warn("ZenWrite settings fetch failed:", err));
+      });
   }
 });
