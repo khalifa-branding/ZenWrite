@@ -1697,6 +1697,22 @@ namespace ZenWriteQuickAssist
             Foreground = QuickMenuWindow.BrushFromHex("#F2F4F5");
             FontFamily = new System.Windows.Media.FontFamily("Segoe UI");
 
+            try
+            {
+                string exePath = System.Reflection.Assembly.GetExecutingAssembly().Location;
+                using (System.Drawing.Icon appIcon = System.Drawing.Icon.ExtractAssociatedIcon(exePath))
+                {
+                    if (appIcon != null)
+                    {
+                        Icon = Imaging.CreateBitmapSourceFromHIcon(
+                            appIcon.Handle,
+                            Int32Rect.Empty,
+                            System.Windows.Media.Imaging.BitmapSizeOptions.FromEmptyOptions());
+                    }
+                }
+            }
+            catch { }
+
             AppSettings cfg = _host.CurrentSettings;
 
             StackPanel root = new StackPanel { Margin = new Thickness(20) };
@@ -1973,7 +1989,7 @@ namespace ZenWriteQuickAssist
 
         private void SetupTrayIcon()
         {
-            _generatedIcon = CreateWandTrayIcon();
+            _generatedIcon = ExtractAppIconOrFallback();
             _trayIcon = new WinForms.NotifyIcon
             {
                 Icon = _generatedIcon,
@@ -2018,6 +2034,24 @@ namespace ZenWriteQuickAssist
 
             _trayIcon.ContextMenuStrip = menu;
             _trayIcon.DoubleClick += (s, e) => OpenSettingsWindow();
+        }
+
+        private static Icon ExtractAppIconOrFallback()
+        {
+            try
+            {
+                string exePath = System.Reflection.Assembly.GetExecutingAssembly().Location;
+                if (!string.IsNullOrEmpty(exePath) && File.Exists(exePath))
+                {
+                    Icon extracted = Icon.ExtractAssociatedIcon(exePath);
+                    if (extracted != null)
+                    {
+                        return extracted;
+                    }
+                }
+            }
+            catch { }
+            return CreateWandTrayIcon();
         }
 
         private static Icon CreateWandTrayIcon()

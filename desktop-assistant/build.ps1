@@ -11,6 +11,10 @@ $wpf = "$fx\WPF"
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $srcFile = Join-Path $scriptDir "src\Program.cs"
 $outExe = Join-Path $scriptDir "ZenWriteQuickAssist.exe"
+$iconFile = Join-Path (Split-Path -Parent $scriptDir) "favicon.ico"
+if (-not (Test-Path $iconFile)) {
+    throw "Branded icon not found at $iconFile"
+}
 
 # Stop running instance if present so executable can be overwritten cleanly
 Get-Process -Name "ZenWriteQuickAssist" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
@@ -21,6 +25,7 @@ $compileArgs = @(
     "/target:winexe",
     "/optimize+",
     "/warn:4",
+    "/win32icon:$iconFile",
     "/out:$outExe",
     "/r:$wpf\PresentationFramework.dll",
     "/r:$wpf\PresentationCore.dll",
