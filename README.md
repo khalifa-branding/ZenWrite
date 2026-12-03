@@ -89,6 +89,12 @@ This repository contains the complete source code for **ZenWrite AI**, featuring
 5. Click the **ZenWrite AI** toolbar icon, paste one or more free Gemini API keys (comma-separated for auto-failover), and click **Save Settings**.
 6. Open **WhatsApp Web**, **Gmail**, **Outlook**, **LinkedIn**, **Slack**, or **Telegram** — click the inline **✨ magic wand** inside the compose bar, or right-click highlighted text on any site!
 
+### Windows Desktop Quick Assist (`Alt + Q`)
+1. Download and unzip `ZenWrite-QuickAssist-Windows.zip` (also available from the **Get Windows App** button in the ZenWrite sidebar).
+2. Double-click `ZenWriteQuickAssist.exe` (it runs silently in your Windows System Tray).
+3. Paste your free Gemini API key in **Settings** and click **Save Settings**.
+4. Press **`Alt + Q`** inside **Antigravity**, **WhatsApp Desktop**, **Outlook**, **Slack**, **Word**, or any Windows typing field to polish, rewrite, shorten, translate, or turn rough notes into a Clear AI Prompt in place.
+
 ---
 
 ## 🛡️ API Resiliency & Smart Key Ring Failover
