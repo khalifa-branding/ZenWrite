@@ -1,0 +1,2334 @@
+// ZenWrite Quick Assist — Native Windows Global Quick-Typing AI Assistant
+// Works inside Antigravity's typing field, WhatsApp Desktop, Outlook, Slack, Word, Chrome & everywhere on Windows.
+// Targets built-in .NET Framework 4.8 (C# 5.0 syntax, zero external dependencies).
+
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.IO;
+using System.Linq;
+using System.Net;
+using System.Net.Http;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Web.Script.Serialization;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Media.Effects;
+using System.Windows.Shapes;
+using Microsoft.Win32;
+using WinForms = System.Windows.Forms;
+
+namespace ZenWriteQuickAssist
+{
+    // =========================================================================
+    // 1. WIN32 NATIVE INTEROP (Global Hotkey, Window Detection, SendInput, DPI)
+    // =========================================================================
+    internal static class Native
+    {
+        public const int WM_HOTKEY = 0x0312;
+        public const uint MOD_ALT = 0x0001;
+        public const uint MOD_CONTROL = 0x0002;
+        public const uint MOD_SHIFT = 0x0004;
+        public const uint MOD_NOREPEAT = 0x4000;
+
+        public const ushort VK_CONTROL = 0x11;
+        public const ushort VK_LCONTROL = 0xA2;
+        public const ushort VK_RCONTROL = 0xA3;
+        public const ushort VK_MENU = 0x12;
+        public const ushort VK_LMENU = 0xA4;
+        public const ushort VK_RMENU = 0xA5;
+        public const ushort VK_SHIFT = 0x10;
+        public const ushort VK_LSHIFT = 0xA0;
+        public const ushort VK_RSHIFT = 0xA1;
+        public const ushort VK_RIGHT = 0x27;
+        public const ushort VK_A = 0x41;
+        public const ushort VK_C = 0x43;
+        public const ushort VK_V = 0x56;
+
+        public const uint INPUT_KEYBOARD = 1;
+        public const uint KEYEVENTF_KEYUP = 0x0002;
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct POINT
+        {
+            public int X;
+            public int Y;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct INPUT
+        {
+            public uint type;
+            public InputUnion u;
+        }
+
+        [StructLayout(LayoutKind.Explicit)]
+        public struct InputUnion
+        {
+            [FieldOffset(0)] public MOUSEINPUT mi;
+            [FieldOffset(0)] public KEYBDINPUT ki;
+            [FieldOffset(0)] public HARDWAREINPUT hi;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct MOUSEINPUT
+        {
+            public int dx;
+            public int dy;
+            public uint mouseData;
+            public uint dwFlags;
+            public uint time;
+            public IntPtr dwExtraInfo;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct KEYBDINPUT
+        {
+            public ushort wVk;
+            public ushort wScan;
+            public uint dwFlags;
+            public uint time;
+            public IntPtr dwExtraInfo;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct HARDWAREINPUT
+        {
+            public uint uMsg;
+            public ushort wParamL;
+            public ushort wParamH;
+        }
+
+        [DllImport("user32.dll", SetLastError = true)]
+        public static extern bool RegisterHotKey(IntPtr hWnd, int id, uint fsModifiers, uint vk);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        public static extern bool UnregisterHotKey(IntPtr hWnd, int id);
+
+        [DllImport("user32.dll")]
+        public static extern IntPtr GetForegroundWindow();
+
+        [DllImport("user32.dll")]
+        public static extern bool SetForegroundWindow(IntPtr hWnd);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        public static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
+
+        [DllImport("user32.dll")]
+        public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+
+        [DllImport("user32.dll")]
+        public static extern bool GetCursorPos(out POINT lpPoint);
+
+        [DllImport("user32.dll")]
+        public static extern short GetAsyncKeyState(int vKey);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        public static extern uint SendInput(uint nInputs, INPUT[] pInputs, int cbSize);
+
+        [DllImport("user32.dll")]
+        public static extern bool SetProcessDPIAware();
+
+        [DllImport("user32.dll")]
+        public static extern bool DestroyIcon(IntPtr hIcon);
+
+        public static bool IsKeyDown(int vk)
+        {
+            return (GetAsyncKeyState(vk) & 0x8000) != 0;
+        }
+
+        public static void WaitForModifiersRelease(int maxMs)
+        {
+            int waited = 0;
+            while (waited < maxMs && (IsKeyDown(VK_MENU) || IsKeyDown(VK_SHIFT) || IsKeyDown(VK_CONTROL)))
+            {
+                Thread.Sleep(15);
+                waited += 15;
+            }
+            // Explicitly ensure modifier keys are logically up before sending synthetic chords
+            ReleaseAllModifiers();
+        }
+
+        public static void ReleaseAllModifiers()
+        {
+            ushort[] mods = new ushort[] { VK_MENU, VK_LMENU, VK_RMENU, VK_SHIFT, VK_LSHIFT, VK_RSHIFT, VK_CONTROL, VK_LCONTROL, VK_RCONTROL };
+            List<INPUT> inputs = new List<INPUT>();
+            for (int i = 0; i < mods.Length; i++)
+            {
+                if (IsKeyDown(mods[i]))
+                {
+                    inputs.Add(MakeKeyInput(mods[i], true));
+                }
+            }
+            if (inputs.Count > 0)
+            {
+                SendInput((uint)inputs.Count, inputs.ToArray(), Marshal.SizeOf(typeof(INPUT)));
+                Thread.Sleep(15);
+            }
+        }
+
+        public static void SendCtrlKey(ushort vk)
+        {
+            INPUT[] inputs = new INPUT[]
+            {
+                MakeKeyInput(VK_CONTROL, false),
+                MakeKeyInput(vk, false),
+                MakeKeyInput(vk, true),
+                MakeKeyInput(VK_CONTROL, true)
+            };
+            SendInput((uint)inputs.Length, inputs, Marshal.SizeOf(typeof(INPUT)));
+        }
+
+        public static void SendSingleKey(ushort vk)
+        {
+            INPUT[] inputs = new INPUT[]
+            {
+                MakeKeyInput(vk, false),
+                MakeKeyInput(vk, true)
+            };
+            SendInput((uint)inputs.Length, inputs, Marshal.SizeOf(typeof(INPUT)));
+        }
+
+        private static INPUT MakeKeyInput(ushort vk, bool keyUp)
+        {
+            INPUT inp = new INPUT();
+            inp.type = INPUT_KEYBOARD;
+            inp.u.ki.wVk = vk;
+            inp.u.ki.wScan = 0;
+            inp.u.ki.dwFlags = keyUp ? KEYEVENTF_KEYUP : 0;
+            inp.u.ki.time = 0;
+            inp.u.ki.dwExtraInfo = IntPtr.Zero;
+            return inp;
+        }
+
+        public static string GetWindowTitle(IntPtr hWnd)
+        {
+            if (hWnd == IntPtr.Zero) return "";
+            StringBuilder sb = new StringBuilder(512);
+            GetWindowText(hWnd, sb, sb.Capacity);
+            return sb.ToString();
+        }
+
+        public static string GetProcessName(IntPtr hWnd)
+        {
+            if (hWnd == IntPtr.Zero) return "";
+            try
+            {
+                uint pid = 0;
+                GetWindowThreadProcessId(hWnd, out pid);
+                if (pid == 0) return "";
+                using (Process p = Process.GetProcessById((int)pid))
+                {
+                    return p.ProcessName ?? "";
+                }
+            }
+            catch
+            {
+                return "";
+            }
+        }
+    }
+
+    // =========================================================================
+    // 2. SETTINGS & APP-CONTEXT MODELS
+    // =========================================================================
+    public class AppSettings
+    {
+        public string ApiKey { get; set; }
+        public string AiModel { get; set; }
+        public string HotkeyPreset { get; set; }
+        public bool InstantReplace { get; set; }
+        public bool StartWithWindows { get; set; }
+
+        public AppSettings()
+        {
+            ApiKey = "";
+            AiModel = "auto";
+            HotkeyPreset = "Alt+Q";
+            InstantReplace = false;
+            StartWithWindows = false;
+        }
+    }
+
+    internal class TargetAppContext
+    {
+        public IntPtr Hwnd;
+        public string ProcessName;
+        public string WindowTitle;
+        public string AppName;
+        public string Channel; // "antigravity", "whatsapp", "email", "chat", "general"
+        public string AccentHex;
+        public string CapturedText;
+        public bool WasWholeBox;
+        public string SavedClipboardText;
+        public bool HadClipboardText;
+        public Native.POINT CursorPos;
+    }
+
+    public class AiResult
+    {
+        public bool Ok;
+        public string Text;
+        public string Model;
+        public string Error;
+        public string Code;
+    }
+
+    internal static class SettingsStore
+    {
+        private const string StartupRegKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+        private const string StartupValueName = "ZenWriteQuickAssist";
+
+        public static string GetSettingsPath()
+        {
+            string appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+            string dir = System.IO.Path.Combine(appData, "ZenWrite");
+            if (!Directory.Exists(dir)) Directory.CreateDirectory(dir);
+            return System.IO.Path.Combine(dir, "quick-assist.json");
+        }
+
+        public static AppSettings Load()
+        {
+            AppSettings defaults = new AppSettings();
+            try
+            {
+                string path = GetSettingsPath();
+                if (!File.Exists(path)) return defaults;
+                string json = File.ReadAllText(path, Encoding.UTF8);
+                JavaScriptSerializer ser = new JavaScriptSerializer();
+                AppSettings loaded = ser.Deserialize<AppSettings>(json);
+                if (loaded == null) return defaults;
+                if (string.IsNullOrWhiteSpace(loaded.AiModel)) loaded.AiModel = "auto";
+                if (string.IsNullOrWhiteSpace(loaded.HotkeyPreset)) loaded.HotkeyPreset = "Alt+Q";
+                if (loaded.ApiKey == null) loaded.ApiKey = "";
+                return loaded;
+            }
+            catch
+            {
+                return defaults;
+            }
+        }
+
+        public static void Save(AppSettings settings)
+        {
+            string path = GetSettingsPath();
+            JavaScriptSerializer ser = new JavaScriptSerializer();
+            string json = ser.Serialize(settings);
+            File.WriteAllText(path, json, Encoding.UTF8);
+            ApplyWindowsStartup(settings.StartWithWindows);
+        }
+
+        public static void ApplyWindowsStartup(bool enable)
+        {
+            try
+            {
+                using (RegistryKey key = Registry.CurrentUser.OpenSubKey(StartupRegKey, true))
+                {
+                    if (key == null) return;
+                    if (enable)
+                    {
+                        string exePath = Process.GetCurrentProcess().MainModule.FileName;
+                        key.SetValue(StartupValueName, "\"" + exePath + "\"");
+                    }
+                    else
+                    {
+                        if (key.GetValue(StartupValueName) != null)
+                        {
+                            key.DeleteValue(StartupValueName, false);
+                        }
+                    }
+                }
+            }
+            catch { }
+        }
+
+        public static void ParseHotkeyPreset(string preset, out uint modifiers, out uint vk)
+        {
+            string p = (preset ?? "Alt+Q").Trim();
+            if (string.Equals(p, "Ctrl+Alt+Space", StringComparison.OrdinalIgnoreCase))
+            {
+                modifiers = Native.MOD_CONTROL | Native.MOD_ALT | Native.MOD_NOREPEAT;
+                vk = 0x20; // Space
+            }
+            else if (string.Equals(p, "Alt+W", StringComparison.OrdinalIgnoreCase))
+            {
+                modifiers = Native.MOD_ALT | Native.MOD_NOREPEAT;
+                vk = 0x57; // W
+            }
+            else if (string.Equals(p, "Ctrl+Alt+W", StringComparison.OrdinalIgnoreCase))
+            {
+                modifiers = Native.MOD_CONTROL | Native.MOD_ALT | Native.MOD_NOREPEAT;
+                vk = 0x57; // W
+            }
+            else if (string.Equals(p, "Ctrl+Shift+Space", StringComparison.OrdinalIgnoreCase))
+            {
+                modifiers = Native.MOD_CONTROL | Native.MOD_SHIFT | Native.MOD_NOREPEAT;
+                vk = 0x20; // Space
+            }
+            else
+            {
+                // Default: Alt+Q
+                modifiers = Native.MOD_ALT | Native.MOD_NOREPEAT;
+                vk = 0x51; // Q
+            }
+        }
+    }
+
+    // =========================================================================
+    // 3. APP CONTEXT CLASSIFIER & MULTI-KEY GEMINI ENGINE
+    // =========================================================================
+    internal static class GeminiEngine
+    {
+        private static readonly HttpClient SharedHttp = CreateHttpClient();
+
+        private static HttpClient CreateHttpClient()
+        {
+            HttpClient c = new HttpClient();
+            c.Timeout = TimeSpan.FromSeconds(28);
+            return c;
+        }
+
+        public static TargetAppContext ClassifyWindow(IntPtr hwnd, string procName, string title)
+        {
+            TargetAppContext ctx = new TargetAppContext();
+            ctx.Hwnd = hwnd;
+            ctx.ProcessName = procName ?? "";
+            ctx.WindowTitle = title ?? "";
+
+            string p = ctx.ProcessName.ToLowerInvariant();
+            string t = ctx.WindowTitle.ToLowerInvariant();
+
+            if (p.Contains("antigravity") || t.Contains("antigravity"))
+            {
+                ctx.AppName = "Antigravity";
+                ctx.Channel = "antigravity";
+                ctx.AccentHex = "#8B5CF6";
+            }
+            else if (p.Contains("whatsapp") || t.Contains("whatsapp"))
+            {
+                ctx.AppName = "WhatsApp";
+                ctx.Channel = "whatsapp";
+                ctx.AccentHex = "#00A884";
+            }
+            else if (p.Contains("outlook") || p.Contains("thunderbird") || t.Contains("gmail") || t.Contains("outlook") || t.Contains("yahoo mail") || t.Contains("proton mail"))
+            {
+                ctx.AppName = t.Contains("gmail") ? "Gmail" : "Email";
+                ctx.Channel = "email";
+                ctx.AccentHex = "#1A73E8";
+            }
+            else if (p.Contains("slack") || t.Contains("slack") || p.Contains("teams") || t.Contains("microsoft teams") || p.Contains("telegram") || t.Contains("telegram") || p.Contains("discord") || t.Contains("discord") || t.Contains("linkedin"))
+            {
+                if (p.Contains("slack") || t.Contains("slack")) ctx.AppName = "Slack";
+                else if (p.Contains("teams") || t.Contains("teams")) ctx.AppName = "Teams";
+                else if (p.Contains("telegram") || t.Contains("telegram")) ctx.AppName = "Telegram";
+                else if (p.Contains("discord") || t.Contains("discord")) ctx.AppName = "Discord";
+                else ctx.AppName = "LinkedIn";
+                ctx.Channel = "chat";
+                ctx.AccentHex = "#3390EC";
+            }
+            else if (p == "code" || p.Contains("cursor") || p.Contains("windowsterminal") || p.Contains("powershell"))
+            {
+                ctx.AppName = p.Contains("cursor") ? "Cursor" : (p == "code" ? "VS Code" : "Terminal");
+                ctx.Channel = "antigravity";
+                ctx.AccentHex = "#8B5CF6";
+            }
+            else
+            {
+                ctx.AppName = string.IsNullOrWhiteSpace(ctx.ProcessName) ? "Desktop" : ctx.ProcessName;
+                ctx.Channel = "general";
+                ctx.AccentHex = "#00A884";
+            }
+
+            return ctx;
+        }
+
+        public static List<string> ParseApiKeys(string raw)
+        {
+            List<string> keys = new List<string>();
+            if (string.IsNullOrWhiteSpace(raw)) return keys;
+            string[] parts = Regex.Split(raw, @"[\s,;]+");
+            HashSet<string> seen = new HashSet<string>();
+            for (int i = 0; i < parts.Length; i++)
+            {
+                string k = parts[i].Trim().Trim('"', '\'');
+                if (k.Length > 10 && seen.Add(k))
+                {
+                    keys.Add(k);
+                }
+            }
+            return keys;
+        }
+
+        public static List<string> GetModelLadder(string selectedModel)
+        {
+            string[] defaults = new string[]
+            {
+                "gemini-3.5-flash-lite",
+                "gemini-3.8-flash",
+                "gemini-3.6-flash",
+                "gemini-3.5-flash",
+                "gemini-2.5-flash",
+                "gemini-2.5-flash-lite"
+            };
+            List<string> list = new List<string>();
+            string m = (selectedModel ?? "auto").Trim();
+            if (!string.IsNullOrEmpty(m) && m != "auto" && m != "gemini-1.5-flash" && m != "gemini-pro")
+            {
+                list.Add(m);
+            }
+            for (int i = 0; i < defaults.Length; i++)
+            {
+                if (!list.Contains(defaults[i])) list.Add(defaults[i]);
+            }
+            return list;
+        }
+
+        public static string BuildPrompt(string action, string draftText, TargetAppContext ctx, string customInstruction, string targetLanguage)
+        {
+            string channel = ctx != null ? ctx.Channel : "general";
+            string appName = ctx != null ? ctx.AppName : "Desktop";
+            string safeDraft = (draftText ?? "").Trim();
+            string safeCustom = (customInstruction ?? "").Trim();
+
+            StringBuilder rules = new StringBuilder();
+            if (channel == "whatsapp")
+            {
+                rules.AppendLine("Target platform: WhatsApp messaging.");
+                rules.AppendLine("- Use WhatsApp-native formatting ONLY when helpful (*bold*, _italic_, '- ' bullets).");
+                rules.AppendLine("- STRICTLY FORBIDDEN: Never output Markdown headings (#), double asterisks (**bold**), Markdown links ([text](url)), or tables.");
+                rules.AppendLine("- Preserve the user's original language unless translation was requested.");
+                rules.AppendLine("- Return ONLY the final ready-to-send message. No preamble, no surrounding quotes, no commentary.");
+            }
+            else if (channel == "email")
+            {
+                rules.AppendLine("Target platform: Email (" + appName + ").");
+                rules.AppendLine("- Write clean plain email prose with natural spacing; no raw Markdown (** or #).");
+                rules.AppendLine("- Preserve the user's original language unless translation was requested.");
+                rules.AppendLine("- Return ONLY the final text ready to paste. No preamble, no quotes, no commentary.");
+            }
+            else if (channel == "antigravity")
+            {
+                rules.AppendLine("Target platform: AI Coding & Agent Assistant prompt input (" + appName + ").");
+                rules.AppendLine("- Output crystal-clear, concise, actionable, unambiguous instructions that an AI agent can execute immediately without guessing.");
+                rules.AppendLine("- Preserve all file paths, code identifiers, error messages, and technical constraints from the user's text.");
+                rules.AppendLine("- Return ONLY the ready-to-send prompt text. No wrapper quotes, no 'Here is your prompt:' preamble.");
+            }
+            else
+            {
+                rules.AppendLine("Target platform: " + appName + ".");
+                rules.AppendLine("- Preserve the original language and intent unless asked to change them.");
+                rules.AppendLine("- Return ONLY the final text ready to paste directly into the typing box. No preamble, no quotes, no explanations.");
+            }
+
+            string task;
+            switch (action)
+            {
+                case "improve":
+                    task = "Task: Improve this text so it is clear, natural, smooth, and well-written while preserving exact intent and voice.";
+                    break;
+                case "grammar":
+                    task = "Task: Fix all spelling, grammar, punctuation, and phrasing errors while keeping exact meaning and tone intact.";
+                    break;
+                case "rephrase":
+                    task = "Task: Rephrase this text with fresh, polished wording while keeping the exact same meaning and key details.";
+                    break;
+                case "shorter":
+                    task = "Task: Make this text noticeably shorter, tighter, and more direct while keeping the essential meaning intact.";
+                    break;
+                case "longer":
+                    task = "Task: Expand this text thoughtfully with helpful clarity and detail without becoming wordy or repetitive.";
+                    break;
+                case "friendlier":
+                    task = "Task: Rewrite this text to sound warmer, friendlier, and more approachable while keeping the original intent.";
+                    break;
+                case "formal":
+                    task = "Task: Rewrite this text to sound more formal, polite, and professional while keeping the original meaning.";
+                    break;
+                case "clear-prompt":
+                    task = "Task: Transform this rough note/idea into a crisp, high-precision, unambiguous prompt ready to paste directly into an AI coding assistant (like Antigravity). Clearly state the goal, key requirements/constraints, and expected outcome without unnecessary fluff.";
+                    break;
+                case "translate":
+                    task = "Task: Translate this text naturally into " + (string.IsNullOrWhiteSpace(targetLanguage) ? "English" : targetLanguage) + ", preserving tone and formatting.";
+                    break;
+                case "custom":
+                    if (safeDraft.Length > 0)
+                        task = "Task: Modify the user's text following this exact instruction: \"" + safeCustom + "\".";
+                    else
+                        task = "Task: Draft clean, ready-to-send text following this exact instruction: \"" + safeCustom + "\".";
+                    break;
+                default:
+                    task = "Task: Polish and improve this text while preserving its intent.";
+                    break;
+            }
+
+            StringBuilder full = new StringBuilder();
+            full.AppendLine("You are ZenWrite AI, a fast inline typing assistant.");
+            full.AppendLine();
+            full.AppendLine(task);
+            if (safeDraft.Length > 0)
+            {
+                full.AppendLine();
+                full.AppendLine("User's text:");
+                full.AppendLine("\"\"\"");
+                full.AppendLine(safeDraft);
+                full.AppendLine("\"\"\"");
+            }
+            full.AppendLine();
+            full.Append(rules.ToString());
+            return full.ToString();
+        }
+
+        public static async Task<AiResult> GenerateAsync(AppSettings settings, string prompt, bool isGrammar, bool regenerate)
+        {
+            List<string> keys = ParseApiKeys(settings != null ? settings.ApiKey : "");
+            if (keys.Count == 0)
+            {
+                return new AiResult
+                {
+                    Ok = false,
+                    Code = "API_KEY_MISSING",
+                    Error = "Please add your Gemini API Key in ZenWrite Quick Assist Settings first."
+                };
+            }
+
+            List<string> models = GetModelLadder(settings.AiModel);
+            double temp = isGrammar ? 0.15 : (regenerate ? 0.55 : 0.32);
+            JavaScriptSerializer ser = new JavaScriptSerializer();
+            string lastError = "Could not reach Gemini API. Check your internet connection and API key.";
+
+            for (int kIdx = 0; kIdx < keys.Count; kIdx++)
+            {
+                string apiKey = keys[kIdx];
+                bool invalidKey = false;
+
+                for (int mIdx = 0; mIdx < models.Count; mIdx++)
+                {
+                    if (invalidKey) break;
+                    string model = models[mIdx];
+                    string[] apiVers = new string[] { "v1beta", "v1" };
+
+                    for (int vIdx = 0; vIdx < apiVers.Length; vIdx++)
+                    {
+                        string url = "https://generativelanguage.googleapis.com/" + apiVers[vIdx] + "/models/" + model + ":generateContent?key=" + Uri.EscapeDataString(apiKey);
+
+                        Dictionary<string, object> payloadObj = new Dictionary<string, object>();
+                        Dictionary<string, object> partObj = new Dictionary<string, object>();
+                        partObj["text"] = prompt;
+                        Dictionary<string, object> contentObj = new Dictionary<string, object>();
+                        contentObj["parts"] = new object[] { partObj };
+                        payloadObj["contents"] = new object[] { contentObj };
+
+                        Dictionary<string, object> genCfg = new Dictionary<string, object>();
+                        genCfg["temperature"] = temp;
+                        genCfg["maxOutputTokens"] = 1536;
+                        payloadObj["generationConfig"] = genCfg;
+
+                        string bodyJson = ser.Serialize(payloadObj);
+
+                        try
+                        {
+                            using (HttpRequestMessage req = new HttpRequestMessage(HttpMethod.Post, url))
+                            {
+                                req.Headers.Add("x-goog-api-key", apiKey);
+                                req.Content = new StringContent(bodyJson, Encoding.UTF8, "application/json");
+
+                                using (HttpResponseMessage resp = await SharedHttp.SendAsync(req).ConfigureAwait(false))
+                                {
+                                    string respBody = await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
+                                    if (!resp.IsSuccessStatusCode)
+                                    {
+                                        string errMsg = ExtractErrorMessage(ser, respBody, "HTTP " + (int)resp.StatusCode + ": " + resp.ReasonPhrase);
+                                        string lower = errMsg.ToLowerInvariant();
+                                        lastError = errMsg;
+
+                                        if ((int)resp.StatusCode == 401 || (int)resp.StatusCode == 403 ||
+                                            ((int)resp.StatusCode == 400 && (lower.Contains("api key") || lower.Contains("api_key_invalid"))))
+                                        {
+                                            invalidKey = true;
+                                            break;
+                                        }
+                                        // 404 / 429 / 503 -> fail over to next API version / model / key
+                                        break;
+                                    }
+
+                                    string text = ExtractCandidateText(ser, respBody);
+                                    if (!string.IsNullOrWhiteSpace(text))
+                                    {
+                                        return new AiResult { Ok = true, Text = text.Trim(), Model = model };
+                                    }
+                                    lastError = "Empty response from Gemini model.";
+                                }
+                            }
+                        }
+                        catch (Exception ex)
+                        {
+                            lastError = ex.Message;
+                        }
+                    }
+                }
+            }
+
+            return new AiResult { Ok = false, Code = "GENERATION_FAILED", Error = lastError };
+        }
+
+        private static string ExtractErrorMessage(JavaScriptSerializer ser, string json, string fallback)
+        {
+            try
+            {
+                Dictionary<string, object> obj = ser.DeserializeObject(json) as Dictionary<string, object>;
+                if (obj != null && obj.ContainsKey("error"))
+                {
+                    Dictionary<string, object> errObj = obj["error"] as Dictionary<string, object>;
+                    if (errObj != null && errObj.ContainsKey("message") && errObj["message"] != null)
+                    {
+                        return errObj["message"].ToString();
+                    }
+                }
+            }
+            catch { }
+            return fallback;
+        }
+
+        private static string ExtractCandidateText(JavaScriptSerializer ser, string json)
+        {
+            try
+            {
+                Dictionary<string, object> obj = ser.DeserializeObject(json) as Dictionary<string, object>;
+                if (obj == null || !obj.ContainsKey("candidates")) return null;
+                object[] candidates = obj["candidates"] as object[];
+                if (candidates == null || candidates.Length == 0) return null;
+                Dictionary<string, object> first = candidates[0] as Dictionary<string, object>;
+                if (first == null || !first.ContainsKey("content")) return null;
+                Dictionary<string, object> content = first["content"] as Dictionary<string, object>;
+                if (content == null || !content.ContainsKey("parts")) return null;
+                object[] parts = content["parts"] as object[];
+                if (parts == null || parts.Length == 0) return null;
+                StringBuilder sb = new StringBuilder();
+                for (int i = 0; i < parts.Length; i++)
+                {
+                    Dictionary<string, object> part = parts[i] as Dictionary<string, object>;
+                    if (part != null && part.ContainsKey("text") && part["text"] != null)
+                    {
+                        sb.Append(part["text"].ToString());
+                    }
+                }
+                return sb.ToString();
+            }
+            catch
+            {
+                return null;
+            }
+        }
+    }
+
+    // =========================================================================
+    // 4. SAFE CLIPBOARD HELPER (STA Retry Guard)
+    // =========================================================================
+    internal static class SafeClipboard
+    {
+        public static bool TryGetText(out string text)
+        {
+            text = "";
+            for (int i = 0; i < 6; i++)
+            {
+                try
+                {
+                    if (System.Windows.Clipboard.ContainsText())
+                    {
+                        text = System.Windows.Clipboard.GetText() ?? "";
+                        return true;
+                    }
+                    return false;
+                }
+                catch
+                {
+                    Thread.Sleep(18);
+                }
+            }
+            return false;
+        }
+
+        public static bool TrySetText(string text)
+        {
+            for (int i = 0; i < 6; i++)
+            {
+                try
+                {
+                    System.Windows.Clipboard.SetText(text ?? "");
+                    return true;
+                }
+                catch
+                {
+                    Thread.Sleep(18);
+                }
+            }
+            return false;
+        }
+
+        public static void RestoreIfSaved(TargetAppContext ctx)
+        {
+            if (ctx != null && ctx.HadClipboardText)
+            {
+                TrySetText(ctx.SavedClipboardText);
+            }
+        }
+    }
+
+    // =========================================================================
+    // 5. FLOATING QUICK-ASSIST POPOVER WINDOW (Dark Matte Rounded WPF)
+    // =========================================================================
+    internal class QuickMenuWindow : Window
+    {
+        private readonly QuickAssistHost _host;
+        private TargetAppContext _ctx;
+        private Border _cardBorder;
+        private StackPanel _rootPanel;
+        private bool _showTranslate;
+        private bool _showCustom;
+        private string _currentMode; // "menu", "loading", "result"
+        private string _activeAction;
+        private string _activeActionLabel;
+        private string _activeResult;
+        private string _lastSteer;
+        private string _lastTargetLang;
+        private int _requestSeq;
+        private bool _applying;
+
+        private static readonly string[] TranslateLanguages = new string[]
+        {
+            "English", "Spanish", "French", "German", "Arabic", "Hindi", "Japanese", "Chinese"
+        };
+
+        private class MenuItemDef
+        {
+            public string KeyHint;
+            public string Id;
+            public string Label;
+            public bool RequiresText;
+        }
+
+        private static readonly MenuItemDef[] CoreItems = new MenuItemDef[]
+        {
+            new MenuItemDef { KeyHint = "1", Id = "improve", Label = "Improve my message", RequiresText = true },
+            new MenuItemDef { KeyHint = "2", Id = "grammar", Label = "Fix spelling and grammar", RequiresText = true },
+            new MenuItemDef { KeyHint = "3", Id = "rephrase", Label = "Rephrase", RequiresText = true },
+            new MenuItemDef { KeyHint = "4", Id = "shorter", Label = "Make it shorter", RequiresText = true },
+            new MenuItemDef { KeyHint = "5", Id = "longer", Label = "Make it longer", RequiresText = true },
+            new MenuItemDef { KeyHint = "6", Id = "friendlier", Label = "Make it friendlier", RequiresText = true },
+            new MenuItemDef { KeyHint = "7", Id = "formal", Label = "Make it more formal", RequiresText = true },
+            new MenuItemDef { KeyHint = "8", Id = "clear-prompt", Label = "Clear AI Prompt", RequiresText = true }
+        };
+
+        public QuickMenuWindow(QuickAssistHost host)
+        {
+            _host = host;
+            WindowStyle = WindowStyle.None;
+            AllowsTransparency = true;
+            Background = System.Windows.Media.Brushes.Transparent;
+            ResizeMode = ResizeMode.NoResize;
+            ShowInTaskbar = false;
+            Topmost = true;
+            SizeToContent = SizeToContent.WidthAndHeight;
+            FontFamily = new System.Windows.Media.FontFamily("Segoe UI");
+
+            _rootPanel = new StackPanel();
+            _cardBorder = new Border
+            {
+                CornerRadius = new CornerRadius(12),
+                Background = BrushFromHex("#1F2326"),
+                BorderBrush = BrushFromHex("#333940"),
+                BorderThickness = new Thickness(1),
+                Margin = new Thickness(14),
+                MinWidth = 278,
+                MaxWidth = 380,
+                Child = _rootPanel,
+                Effect = new DropShadowEffect
+                {
+                    Color = Colors.Black,
+                    BlurRadius = 24,
+                    ShadowDepth = 6,
+                    Opacity = 0.55
+                }
+            };
+
+            Content = _cardBorder;
+            Deactivated += OnWindowDeactivated;
+            PreviewKeyDown += OnPreviewKeyDown;
+        }
+
+        public void ShowForContext(TargetAppContext ctx)
+        {
+            _ctx = ctx;
+            _showTranslate = false;
+            _showCustom = string.IsNullOrWhiteSpace(ctx.CapturedText);
+            _activeAction = null;
+            _activeActionLabel = null;
+            _activeResult = null;
+            _lastSteer = "";
+            _lastTargetLang = "";
+            _applying = false;
+            _requestSeq++;
+
+            RenderMenu();
+            Show();
+            PositionNearCursor(ctx.CursorPos);
+            Activate();
+            Focus();
+
+            // If typing field is empty, auto-focus the quick-draft input immediately!
+            if (_showCustom)
+            {
+                Dispatcher.BeginInvoke(new Action(FocusCustomInput), System.Windows.Threading.DispatcherPriority.Input);
+            }
+        }
+
+        private void PositionNearCursor(Native.POINT pt)
+        {
+            UpdateLayout();
+            double scaleX = 1.0;
+            double scaleY = 1.0;
+            PresentationSource src = PresentationSource.FromVisual(this);
+            if (src != null && src.CompositionTarget != null)
+            {
+                scaleX = src.CompositionTarget.TransformFromDevice.M11;
+                scaleY = src.CompositionTarget.TransformFromDevice.M22;
+            }
+
+            WinForms.Screen scr = WinForms.Screen.FromPoint(new System.Drawing.Point(pt.X, pt.Y));
+            double workLeft = scr.WorkingArea.Left * scaleX;
+            double workTop = scr.WorkingArea.Top * scaleY;
+            double workRight = scr.WorkingArea.Right * scaleX;
+            double workBottom = scr.WorkingArea.Bottom * scaleY;
+
+            double curX = pt.X * scaleX;
+            double curY = pt.Y * scaleY;
+            double w = ActualWidth > 0 ? ActualWidth : 310;
+            double h = ActualHeight > 0 ? ActualHeight : 380;
+
+            double left = curX - 36;
+            double top = curY - h + 10;
+
+            if (top < workTop + 6) top = curY + 14;
+            if (top + h > workBottom - 6) top = Math.Max(workTop + 6, workBottom - h - 6);
+            if (left + w > workRight - 6) left = workRight - w - 6;
+            if (left < workLeft + 6) left = workLeft + 6;
+
+            Left = Math.Round(left);
+            Top = Math.Round(top);
+        }
+
+        private void OnWindowDeactivated(object sender, EventArgs e)
+        {
+            if (!_applying && IsVisible)
+            {
+                CancelAndHide(false);
+            }
+        }
+
+        private void CancelAndHide(bool restoreFocusToTarget)
+        {
+            _requestSeq++;
+            Hide();
+            if (_ctx != null)
+            {
+                SafeClipboard.RestoreIfSaved(_ctx);
+                if (restoreFocusToTarget && _ctx.Hwnd != IntPtr.Zero)
+                {
+                    IntPtr target = _ctx.Hwnd;
+                    bool deselect = _ctx.WasWholeBox && !string.IsNullOrEmpty(_ctx.CapturedText);
+                    Task.Run(() =>
+                    {
+                        Native.SetForegroundWindow(target);
+                        if (deselect)
+                        {
+                            Thread.Sleep(50);
+                            Native.SendSingleKey(Native.VK_RIGHT);
+                        }
+                    });
+                }
+            }
+        }
+
+        private void OnPreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+        {
+            if (e.Key == Key.Escape)
+            {
+                e.Handled = true;
+                CancelAndHide(true);
+                return;
+            }
+
+            // Don't hijack typing when focused in a TextBox
+            if (Keyboard.FocusedElement is System.Windows.Controls.TextBox)
+            {
+                return;
+            }
+
+            if (_currentMode == "menu")
+            {
+                bool hasText = _ctx != null && !string.IsNullOrWhiteSpace(_ctx.CapturedText);
+                string digit = KeyToDigit(e.Key);
+                if (digit != null)
+                {
+                    if (digit == "0")
+                    {
+                        e.Handled = true;
+                        _showCustom = !_showCustom;
+                        _showTranslate = false;
+                        RenderMenu();
+                        PositionNearCursor(_ctx.CursorPos);
+                        FocusCustomInput();
+                        return;
+                    }
+                    if (digit == "9" && hasText)
+                    {
+                        e.Handled = true;
+                        _showTranslate = !_showTranslate;
+                        _showCustom = false;
+                        RenderMenu();
+                        PositionNearCursor(_ctx.CursorPos);
+                        return;
+                    }
+                    for (int i = 0; i < CoreItems.Length; i++)
+                    {
+                        if (CoreItems[i].KeyHint == digit)
+                        {
+                            if (!CoreItems[i].RequiresText || hasText)
+                            {
+                                e.Handled = true;
+                                RunAction(CoreItems[i].Id, CoreItems[i].Label, "", "", false);
+                            }
+                            return;
+                        }
+                    }
+                }
+            }
+            else if (_currentMode == "result" && !string.IsNullOrEmpty(_activeResult))
+            {
+                if (e.Key == Key.Enter)
+                {
+                    e.Handled = true;
+                    ApplyResultToTarget(_activeResult);
+                }
+                else if (e.Key == Key.R)
+                {
+                    e.Handled = true;
+                    RunAction(_activeAction, _activeActionLabel, _lastSteer, _lastTargetLang, true);
+                }
+                else if (e.Key == Key.C)
+                {
+                    e.Handled = true;
+                    SafeClipboard.TrySetText(_activeResult);
+                }
+            }
+        }
+
+        private static string KeyToDigit(Key key)
+        {
+            if (key >= Key.D0 && key <= Key.D9) return ((int)(key - Key.D0)).ToString();
+            if (key >= Key.NumPad0 && key <= Key.NumPad9) return ((int)(key - Key.NumPad0)).ToString();
+            return null;
+        }
+
+        private System.Windows.Controls.TextBox _customInputBox;
+
+        private void FocusCustomInput()
+        {
+            if (_customInputBox != null)
+            {
+                _customInputBox.Focus();
+                Keyboard.Focus(_customInputBox);
+            }
+        }
+
+        private void RenderMenu()
+        {
+            _currentMode = "menu";
+            _rootPanel.Children.Clear();
+            _customInputBox = null;
+
+            bool hasText = _ctx != null && !string.IsNullOrWhiteSpace(_ctx.CapturedText);
+            string accentHex = _ctx != null ? _ctx.AccentHex : "#00A884";
+            SolidColorBrush accentBrush = BrushFromHex(accentHex);
+
+            // Compact top header bar
+            DockPanel header = new DockPanel { Margin = new Thickness(14, 10, 10, 6) };
+            StackPanel rightControls = new StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal };
+            DockPanel.SetDock(rightControls, Dock.Right);
+
+            Border badge = new Border
+            {
+                Background = BrushFromHex("#16191B"),
+                BorderBrush = BrushFromHex("#323840"),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(10),
+                Padding = new Thickness(7, 2, 7, 2),
+                Margin = new Thickness(0, 0, 6, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = new TextBlock
+                {
+                    Text = _ctx != null ? _ctx.AppName : "Desktop",
+                    FontSize = 10.5,
+                    Foreground = BrushFromHex("#A8B2BC")
+                }
+            };
+            rightControls.Children.Add(badge);
+
+            System.Windows.Controls.Button gearBtn = MakeIconButton("\u2699", "Settings");
+            gearBtn.Click += (s, e) =>
+            {
+                _applying = true;
+                Hide();
+                _host.OpenSettingsWindow();
+            };
+            rightControls.Children.Add(gearBtn);
+
+            System.Windows.Controls.Button closeBtn = MakeIconButton("\u00D7", "Close (Esc)");
+            closeBtn.Click += (s, e) => CancelAndHide(true);
+            rightControls.Children.Add(closeBtn);
+            header.Children.Add(rightControls);
+
+            StackPanel titleRow = new StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            titleRow.Children.Add(new TextBlock
+            {
+                Text = "\u2728 ZenWrite",
+                FontSize = 12.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = accentBrush,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            header.Children.Add(titleRow);
+            _rootPanel.Children.Add(header);
+
+            // Core 8 Quick Actions
+            for (int i = 0; i < CoreItems.Length; i++)
+            {
+                MenuItemDef item = CoreItems[i];
+                bool enabled = !item.RequiresText || hasText;
+                System.Windows.Controls.Button rowBtn = MakeMenuRow(item.Label, item.KeyHint, enabled, item.Id == "clear-prompt" && hasText && _ctx.Channel == "antigravity");
+                if (enabled)
+                {
+                    MenuItemDef captured = item;
+                    rowBtn.Click += (s, e) => RunAction(captured.Id, captured.Label, "", "", false);
+                }
+                _rootPanel.Children.Add(rowBtn);
+            }
+
+            // Divider
+            _rootPanel.Children.Add(new Border
+            {
+                Height = 1,
+                Background = BrushFromHex("#2E343A"),
+                Margin = new Thickness(14, 5, 14, 5)
+            });
+
+            // Translate toggle row
+            System.Windows.Controls.Button trBtn = MakeMenuRow("Translate  " + (_showTranslate ? "\u25BE" : "\u25B8"), "9", hasText, false);
+            if (hasText)
+            {
+                trBtn.Click += (s, e) =>
+                {
+                    _showTranslate = !_showTranslate;
+                    _showCustom = false;
+                    RenderMenu();
+                    PositionNearCursor(_ctx.CursorPos);
+                };
+            }
+            _rootPanel.Children.Add(trBtn);
+
+            if (_showTranslate && hasText)
+            {
+                WrapPanel langWrap = new WrapPanel { Margin = new Thickness(14, 4, 14, 6), MaxWidth = 280 };
+                for (int i = 0; i < TranslateLanguages.Length; i++)
+                {
+                    string lang = TranslateLanguages[i];
+                    System.Windows.Controls.Button chip = MakeChipButton(lang);
+                    chip.Click += (s, e) => RunAction("translate", "Translate to " + lang, "", lang, false);
+                    langWrap.Children.Add(chip);
+                }
+                _rootPanel.Children.Add(langWrap);
+            }
+
+            // Quick Draft / Custom Instruction row (ALWAYS enabled!)
+            string customLabel = hasText ? "Custom instruction..." : "Quick draft (empty box)...";
+            System.Windows.Controls.Button customBtn = MakeMenuRow(customLabel, "0", true, !hasText);
+            customBtn.Click += (s, e) =>
+            {
+                _showCustom = !_showCustom;
+                _showTranslate = false;
+                RenderMenu();
+                PositionNearCursor(_ctx.CursorPos);
+                if (_showCustom) FocusCustomInput();
+            };
+            _rootPanel.Children.Add(customBtn);
+
+            if (_showCustom)
+            {
+                DockPanel inputRow = new DockPanel { Margin = new Thickness(14, 6, 14, 8) };
+                System.Windows.Controls.Button goBtn = MakePrimaryButton("Go", accentHex);
+                goBtn.Padding = new Thickness(12, 5, 12, 5);
+                goBtn.Margin = new Thickness(6, 0, 0, 0);
+                DockPanel.SetDock(goBtn, Dock.Right);
+
+                _customInputBox = new System.Windows.Controls.TextBox
+                {
+                    Background = BrushFromHex("#15181A"),
+                    Foreground = BrushFromHex("#F2F4F5"),
+                    CaretBrush = BrushFromHex("#F2F4F5"),
+                    BorderBrush = BrushFromHex("#3A4149"),
+                    BorderThickness = new Thickness(1),
+                    Padding = new Thickness(8, 6, 8, 6),
+                    FontSize = 13,
+                    Width = 218
+                };
+
+                Action submitCustom = () =>
+                {
+                    string instr = (_customInputBox.Text ?? "").Trim();
+                    if (instr.Length == 0) return;
+                    RunAction("custom", hasText ? "Custom instruction" : "Quick draft", instr, "", false);
+                };
+
+                goBtn.Click += (s, e) => submitCustom();
+                _customInputBox.KeyDown += (s, e) =>
+                {
+                    if (e.Key == Key.Enter)
+                    {
+                        e.Handled = true;
+                        submitCustom();
+                    }
+                };
+
+                inputRow.Children.Add(goBtn);
+                inputRow.Children.Add(_customInputBox);
+                _rootPanel.Children.Add(inputRow);
+            }
+
+            // Footer hint
+            TextBlock footerHint = new TextBlock
+            {
+                Text = hasText
+                    ? "Press 1-9 or click  \u00B7  " + (_ctx.WasWholeBox ? "Full box captured" : "Selection captured")
+                    : "Box empty \u2014 type what you want to write & press Enter",
+                FontSize = 10.5,
+                Foreground = BrushFromHex("#6E7781"),
+                Margin = new Thickness(16, 4, 16, 10)
+            };
+            _rootPanel.Children.Add(footerHint);
+        }
+
+        private void RenderLoading(string actionLabel)
+        {
+            _currentMode = "loading";
+            _rootPanel.Children.Clear();
+            string accentHex = _ctx != null ? _ctx.AccentHex : "#00A884";
+
+            _rootPanel.Children.Add(BuildSubHeader(actionLabel));
+
+            StackPanel body = new StackPanel { Margin = new Thickness(16, 8, 16, 16), Width = 310 };
+            body.Children.Add(new Border { Height = 9, CornerRadius = new CornerRadius(4), Background = BrushFromHex("#2A3036"), Margin = new Thickness(0, 0, 0, 8) });
+            body.Children.Add(new Border { Height = 9, Width = 250, HorizontalAlignment = System.Windows.HorizontalAlignment.Left, CornerRadius = new CornerRadius(4), Background = BrushFromHex("#2A3036"), Margin = new Thickness(0, 0, 0, 8) });
+            body.Children.Add(new Border { Height = 9, Width = 180, HorizontalAlignment = System.Windows.HorizontalAlignment.Left, CornerRadius = new CornerRadius(4), Background = BrushFromHex("#2A3036"), Margin = new Thickness(0, 0, 0, 12) });
+            body.Children.Add(new TextBlock
+            {
+                Text = "\u2728 Crafting for " + (_ctx != null ? _ctx.AppName : "Desktop") + "...",
+                FontSize = 12,
+                Foreground = BrushFromHex(accentHex)
+            });
+
+            _rootPanel.Children.Add(body);
+            PositionNearCursor(_ctx.CursorPos);
+        }
+
+        private void RenderResult(AiResult res)
+        {
+            _currentMode = "result";
+            _rootPanel.Children.Clear();
+            string accentHex = _ctx != null ? _ctx.AccentHex : "#00A884";
+            bool hasDraft = _ctx != null && !string.IsNullOrWhiteSpace(_ctx.CapturedText);
+
+            _rootPanel.Children.Add(BuildSubHeader(_activeActionLabel ?? "ZenWrite AI"));
+
+            StackPanel body = new StackPanel { Margin = new Thickness(14, 4, 14, 12), Width = 330 };
+
+            if (!res.Ok)
+            {
+                Border errBox = new Border
+                {
+                    Background = BrushFromHex("#2D1A1C"),
+                    BorderBrush = BrushFromHex("#7F1D1D"),
+                    BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(8),
+                    Padding = new Thickness(10),
+                    Margin = new Thickness(0, 4, 0, 10),
+                    Child = new TextBlock
+                    {
+                        Text = res.Error ?? "Something went wrong.",
+                        Foreground = BrushFromHex("#FCA5A5"),
+                        FontSize = 12.5,
+                        TextWrapping = TextWrapping.Wrap
+                    }
+                };
+                body.Children.Add(errBox);
+
+                DockPanel actions = new DockPanel();
+                if (res.Code == "API_KEY_MISSING")
+                {
+                    System.Windows.Controls.Button openSet = MakePrimaryButton("Open Settings", accentHex);
+                    DockPanel.SetDock(openSet, Dock.Right);
+                    openSet.Click += (s, e) =>
+                    {
+                        _applying = true;
+                        Hide();
+                        _host.OpenSettingsWindow();
+                    };
+                    actions.Children.Add(openSet);
+                }
+                else
+                {
+                    System.Windows.Controls.Button retryBtn = MakePrimaryButton("Try again", accentHex);
+                    DockPanel.SetDock(retryBtn, Dock.Right);
+                    retryBtn.Click += (s, e) => RunAction(_activeAction, _activeActionLabel, _lastSteer, _lastTargetLang, true);
+                    actions.Children.Add(retryBtn);
+                }
+
+                System.Windows.Controls.Button backBtn = MakeSecondaryButton("Back");
+                backBtn.HorizontalAlignment = System.Windows.HorizontalAlignment.Left;
+                backBtn.Click += (s, e) => { RenderMenu(); PositionNearCursor(_ctx.CursorPos); };
+                actions.Children.Add(backBtn);
+
+                body.Children.Add(actions);
+                _rootPanel.Children.Add(body);
+                PositionNearCursor(_ctx.CursorPos);
+                return;
+            }
+
+            _activeResult = res.Text;
+
+            // Scrollable preview box
+            ScrollViewer sv = new ScrollViewer
+            {
+                MaxHeight = 220,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
+            };
+            TextBlock previewTxt = new TextBlock
+            {
+                Text = res.Text,
+                Foreground = BrushFromHex("#F2F4F5"),
+                FontSize = 13.5,
+                LineHeight = 20,
+                TextWrapping = TextWrapping.Wrap
+            };
+            sv.Content = previewTxt;
+
+            Border previewBorder = new Border
+            {
+                Background = BrushFromHex("#15181A"),
+                BorderBrush = BrushFromHex("#2F353C"),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(9),
+                Padding = new Thickness(11, 9, 11, 9),
+                Margin = new Thickness(0, 2, 0, 8),
+                Child = sv
+            };
+            body.Children.Add(previewBorder);
+
+            // Quick refine input
+            System.Windows.Controls.TextBox refineBox = new System.Windows.Controls.TextBox
+            {
+                Background = BrushFromHex("#15181A"),
+                Foreground = BrushFromHex("#F2F4F5"),
+                CaretBrush = BrushFromHex("#F2F4F5"),
+                BorderBrush = BrushFromHex("#2F353C"),
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(8, 5, 8, 5),
+                FontSize = 12,
+                Margin = new Thickness(0, 0, 0, 10),
+                ToolTip = "Type a refinement (e.g. shorter, friendlier) and press Enter"
+            };
+            string refinePlaceholder = "Refine (e.g. shorter, more direct) + Enter...";
+            refineBox.Text = refinePlaceholder;
+            refineBox.Foreground = BrushFromHex("#6E7781");
+            refineBox.GotFocus += (s, e) =>
+            {
+                if (refineBox.Text == refinePlaceholder)
+                {
+                    refineBox.Text = "";
+                    refineBox.Foreground = BrushFromHex("#F2F4F5");
+                }
+            };
+            refineBox.LostFocus += (s, e) =>
+            {
+                if (string.IsNullOrWhiteSpace(refineBox.Text))
+                {
+                    refineBox.Text = refinePlaceholder;
+                    refineBox.Foreground = BrushFromHex("#6E7781");
+                }
+            };
+            refineBox.KeyDown += (s, e) =>
+            {
+                if (e.Key == Key.Enter)
+                {
+                    e.Handled = true;
+                    string note = (refineBox.Text ?? "").Trim();
+                    if (note.Length == 0 || note == refinePlaceholder) return;
+                    RunAction("custom", "Refined", note, "", true, _activeResult);
+                }
+            };
+            body.Children.Add(refineBox);
+
+            // Action footer
+            DockPanel footer = new DockPanel();
+            System.Windows.Controls.Button applyBtn = MakePrimaryButton((hasDraft ? "Replace" : "Insert") + "  \u21B5", accentHex);
+            DockPanel.SetDock(applyBtn, Dock.Right);
+            applyBtn.Click += (s, e) => ApplyResultToTarget(_activeResult);
+            footer.Children.Add(applyBtn);
+
+            StackPanel leftBtns = new StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal };
+            System.Windows.Controls.Button retry = MakeSecondaryButton("\u21BB Retry");
+            retry.Margin = new Thickness(0, 0, 6, 0);
+            retry.Click += (s, e) => RunAction(_activeAction, _activeActionLabel, _lastSteer, _lastTargetLang, true);
+            leftBtns.Children.Add(retry);
+
+            System.Windows.Controls.Button copy = MakeSecondaryButton("Copy");
+            copy.Click += (s, e) =>
+            {
+                SafeClipboard.TrySetText(_activeResult);
+                copy.Content = "Copied!";
+            };
+            leftBtns.Children.Add(copy);
+            footer.Children.Add(leftBtns);
+
+            body.Children.Add(footer);
+            _rootPanel.Children.Add(body);
+            PositionNearCursor(_ctx.CursorPos);
+            Focus();
+        }
+
+        private async void RunAction(string actionId, string label, string customInstr, string targetLang, bool regenerate, string overrideDraft = null)
+        {
+            _activeAction = actionId;
+            _activeActionLabel = label;
+            _lastSteer = customInstr ?? "";
+            _lastTargetLang = targetLang ?? "";
+            int mySeq = ++_requestSeq;
+
+            AppSettings cfg = _host.CurrentSettings;
+            string draft = overrideDraft != null ? overrideDraft : (_ctx != null ? _ctx.CapturedText : "");
+            string prompt = GeminiEngine.BuildPrompt(actionId, draft, _ctx, customInstr, targetLang);
+
+            RenderLoading(label);
+
+            AiResult res = await GeminiEngine.GenerateAsync(cfg, prompt, actionId == "grammar", regenerate);
+            if (mySeq != _requestSeq || !IsVisible) return;
+
+            if (res.Ok && cfg.InstantReplace && !regenerate)
+            {
+                ApplyResultToTarget(res.Text);
+                return;
+            }
+
+            RenderResult(res);
+        }
+
+        private void ApplyResultToTarget(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return;
+            _applying = true;
+            _requestSeq++;
+            Hide();
+
+            TargetAppContext snap = _ctx;
+            Task.Run(() =>
+            {
+                try
+                {
+                    if (snap != null && snap.Hwnd != IntPtr.Zero)
+                    {
+                        Native.SetForegroundWindow(snap.Hwnd);
+                        Thread.Sleep(75);
+                    }
+
+                    // Set polished text on STA dispatcher thread
+                    Dispatcher.Invoke(() => SafeClipboard.TrySetText(text));
+                    Thread.Sleep(30);
+
+                    if (snap != null && snap.WasWholeBox && !string.IsNullOrEmpty(snap.CapturedText))
+                    {
+                        Native.SendCtrlKey(Native.VK_A);
+                        Thread.Sleep(45);
+                    }
+
+                    Native.SendCtrlKey(Native.VK_V);
+                    Thread.Sleep(150);
+
+                    // Restore original clipboard cleanly
+                    Dispatcher.Invoke(() => SafeClipboard.RestoreIfSaved(snap));
+                }
+                catch { }
+            });
+        }
+
+        private DockPanel BuildSubHeader(string title)
+        {
+            DockPanel header = new DockPanel { Margin = new Thickness(10, 10, 10, 6) };
+            System.Windows.Controls.Button closeBtn = MakeIconButton("\u00D7", "Close");
+            DockPanel.SetDock(closeBtn, Dock.Right);
+            closeBtn.Click += (s, e) => CancelAndHide(true);
+            header.Children.Add(closeBtn);
+
+            StackPanel left = new StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            System.Windows.Controls.Button back = MakeIconButton("\u2190", "Back");
+            back.Click += (s, e) => { _requestSeq++; RenderMenu(); PositionNearCursor(_ctx.CursorPos); };
+            left.Children.Add(back);
+
+            left.Children.Add(new TextBlock
+            {
+                Text = title,
+                FontSize = 13,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = BrushFromHex("#F2F4F5"),
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(4, 0, 8, 0)
+            });
+
+            if (_ctx != null)
+            {
+                left.Children.Add(new Border
+                {
+                    Background = BrushFromHex("#16191B"),
+                    BorderBrush = BrushFromHex("#323840"),
+                    BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(10),
+                    Padding = new Thickness(7, 1, 7, 2),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Child = new TextBlock { Text = _ctx.AppName, FontSize = 10.5, Foreground = BrushFromHex("#A8B2BC") }
+                });
+            }
+
+            header.Children.Add(left);
+            return header;
+        }
+
+        private System.Windows.Controls.Button MakeMenuRow(string label, string keyHint, bool enabled, bool highlight)
+        {
+            DockPanel content = new DockPanel { LastChildFill = true };
+            TextBlock hint = new TextBlock
+            {
+                Text = keyHint,
+                FontSize = 11,
+                Foreground = BrushFromHex(enabled ? "#6E7781" : "#444B52"),
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(16, 0, 0, 0)
+            };
+            DockPanel.SetDock(hint, Dock.Right);
+            content.Children.Add(hint);
+
+            TextBlock txt = new TextBlock
+            {
+                Text = label,
+                FontSize = 14,
+                FontWeight = highlight ? FontWeights.SemiBold : FontWeights.Normal,
+                Foreground = BrushFromHex(enabled ? "#F2F4F5" : "#5D6670"),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            content.Children.Add(txt);
+
+            System.Windows.Controls.Button btn = new System.Windows.Controls.Button
+            {
+                Content = content,
+                IsEnabled = enabled,
+                Background = System.Windows.Media.Brushes.Transparent,
+                BorderThickness = new Thickness(0),
+                Padding = new Thickness(16, 8, 16, 8),
+                HorizontalContentAlignment = System.Windows.HorizontalAlignment.Stretch,
+                Cursor = enabled ? System.Windows.Input.Cursors.Hand : System.Windows.Input.Cursors.Arrow,
+                Focusable = false,
+                Template = BuildFlatButtonTemplate(enabled ? "#2B3036" : "Transparent", 0)
+            };
+            return btn;
+        }
+
+        private static System.Windows.Controls.Button MakeChipButton(string text)
+        {
+            return new System.Windows.Controls.Button
+            {
+                Content = text,
+                Foreground = BrushFromHex("#E6EDF3"),
+                Background = BrushFromHex("#16191B"),
+                BorderBrush = BrushFromHex("#333940"),
+                BorderThickness = new Thickness(1),
+                FontSize = 12,
+                Padding = new Thickness(9, 4, 9, 4),
+                Margin = new Thickness(0, 0, 5, 5),
+                Cursor = System.Windows.Input.Cursors.Hand,
+                Focusable = false,
+                Template = BuildRoundedButtonTemplate("#2B3036", 12)
+            };
+        }
+
+        private static System.Windows.Controls.Button MakeIconButton(string symbol, string tooltip)
+        {
+            return new System.Windows.Controls.Button
+            {
+                Content = symbol,
+                ToolTip = tooltip,
+                Width = 24,
+                Height = 24,
+                FontSize = 14,
+                Foreground = BrushFromHex("#9BA3AB"),
+                Background = System.Windows.Media.Brushes.Transparent,
+                BorderThickness = new Thickness(0),
+                Cursor = System.Windows.Input.Cursors.Hand,
+                Focusable = false,
+                Template = BuildRoundedButtonTemplate("#2B3036", 12)
+            };
+        }
+
+        private static System.Windows.Controls.Button MakePrimaryButton(string text, string accentHex)
+        {
+            return new System.Windows.Controls.Button
+            {
+                Content = text,
+                Foreground = System.Windows.Media.Brushes.White,
+                Background = BrushFromHex(accentHex),
+                BorderThickness = new Thickness(0),
+                FontSize = 12.5,
+                FontWeight = FontWeights.SemiBold,
+                Padding = new Thickness(13, 6, 13, 6),
+                Cursor = System.Windows.Input.Cursors.Hand,
+                Focusable = false,
+                Template = BuildRoundedButtonTemplate(accentHex, 8)
+            };
+        }
+
+        private static System.Windows.Controls.Button MakeSecondaryButton(string text)
+        {
+            return new System.Windows.Controls.Button
+            {
+                Content = text,
+                Foreground = BrushFromHex("#E6EDF3"),
+                Background = BrushFromHex("#16191B"),
+                BorderBrush = BrushFromHex("#333940"),
+                BorderThickness = new Thickness(1),
+                FontSize = 12.5,
+                Padding = new Thickness(10, 6, 10, 6),
+                Cursor = System.Windows.Input.Cursors.Hand,
+                Focusable = false,
+                Template = BuildRoundedButtonTemplate("#2B3036", 8)
+            };
+        }
+
+        private static ControlTemplate BuildFlatButtonTemplate(string hoverHex, double radius)
+        {
+            return BuildRoundedButtonTemplate(hoverHex, radius);
+        }
+
+        private static ControlTemplate BuildRoundedButtonTemplate(string hoverHex, double radius)
+        {
+            ControlTemplate tpl = new ControlTemplate(typeof(System.Windows.Controls.Button));
+            FrameworkElementFactory border = new FrameworkElementFactory(typeof(Border));
+            border.Name = "bd";
+            border.SetValue(Border.CornerRadiusProperty, new CornerRadius(radius));
+            border.SetValue(Border.BackgroundProperty, new TemplateBindingExtension(System.Windows.Controls.Button.BackgroundProperty));
+            border.SetValue(Border.BorderBrushProperty, new TemplateBindingExtension(System.Windows.Controls.Button.BorderBrushProperty));
+            border.SetValue(Border.BorderThicknessProperty, new TemplateBindingExtension(System.Windows.Controls.Button.BorderThicknessProperty));
+            border.SetValue(Border.PaddingProperty, new TemplateBindingExtension(System.Windows.Controls.Button.PaddingProperty));
+
+            FrameworkElementFactory presenter = new FrameworkElementFactory(typeof(ContentPresenter));
+            presenter.SetValue(ContentPresenter.HorizontalAlignmentProperty, new TemplateBindingExtension(System.Windows.Controls.Button.HorizontalContentAlignmentProperty));
+            presenter.SetValue(ContentPresenter.VerticalAlignmentProperty, VerticalAlignment.Center);
+            border.AppendChild(presenter);
+
+            tpl.VisualTree = border;
+
+            if (hoverHex != "Transparent")
+            {
+                Trigger hover = new Trigger { Property = UIElement.IsMouseOverProperty, Value = true };
+                hover.Setters.Add(new Setter(Border.BackgroundProperty, BrushFromHex(hoverHex), "bd"));
+                tpl.Triggers.Add(hover);
+            }
+
+            return tpl;
+        }
+
+        public static SolidColorBrush BrushFromHex(string hex)
+        {
+            SolidColorBrush b = (SolidColorBrush)(new BrushConverter().ConvertFrom(hex));
+            b.Freeze();
+            return b;
+        }
+    }
+
+    // =========================================================================
+    // 6. SETTINGS DIALOG WINDOW
+    // =========================================================================
+    internal class SettingsWindow : Window
+    {
+        private readonly QuickAssistHost _host;
+        private System.Windows.Controls.PasswordBox _keyPassBox;
+        private System.Windows.Controls.TextBox _keyPlainBox;
+        private bool _keyVisible;
+        private System.Windows.Controls.ComboBox _modelCombo;
+        private System.Windows.Controls.ComboBox _hotkeyCombo;
+        private System.Windows.Controls.CheckBox _instantCheck;
+        private System.Windows.Controls.CheckBox _startupCheck;
+        private TextBlock _statusText;
+
+        public SettingsWindow(QuickAssistHost host)
+        {
+            _host = host;
+            Title = "ZenWrite Quick Assist — Settings";
+            Width = 420;
+            SizeToContent = SizeToContent.Height;
+            ResizeMode = ResizeMode.NoResize;
+            WindowStartupLocation = WindowStartupLocation.CenterScreen;
+            Background = QuickMenuWindow.BrushFromHex("#121518");
+            Foreground = QuickMenuWindow.BrushFromHex("#F2F4F5");
+            FontFamily = new System.Windows.Media.FontFamily("Segoe UI");
+
+            AppSettings cfg = _host.CurrentSettings;
+
+            StackPanel root = new StackPanel { Margin = new Thickness(20) };
+
+            root.Children.Add(new TextBlock
+            {
+                Text = "\u2728 ZenWrite Quick Assist",
+                FontSize = 18,
+                FontWeight = FontWeights.Bold,
+                Foreground = QuickMenuWindow.BrushFromHex("#F2F4F5"),
+                Margin = new Thickness(0, 0, 0, 4)
+            });
+            root.Children.Add(new TextBlock
+            {
+                Text = "Press your global hotkey inside Antigravity's typing box or any Windows app.",
+                FontSize = 12,
+                Foreground = QuickMenuWindow.BrushFromHex("#9BA3AB"),
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 0, 0, 16)
+            });
+
+            // API Keys
+            root.Children.Add(MakeFieldLabel("Gemini API Key(s)  (comma-separated for auto-failover)"));
+            DockPanel keyRow = new DockPanel { Margin = new Thickness(0, 4, 0, 4) };
+            System.Windows.Controls.Button eyeBtn = new System.Windows.Controls.Button
+            {
+                Content = "Show",
+                Width = 54,
+                Margin = new Thickness(6, 0, 0, 0),
+                Background = QuickMenuWindow.BrushFromHex("#22272D"),
+                Foreground = QuickMenuWindow.BrushFromHex("#E6EDF3"),
+                BorderBrush = QuickMenuWindow.BrushFromHex("#333940")
+            };
+            DockPanel.SetDock(eyeBtn, Dock.Right);
+
+            Grid keyContainer = new Grid();
+            _keyPassBox = new System.Windows.Controls.PasswordBox
+            {
+                Password = cfg.ApiKey ?? "",
+                Background = QuickMenuWindow.BrushFromHex("#1A1E22"),
+                Foreground = QuickMenuWindow.BrushFromHex("#F2F4F5"),
+                BorderBrush = QuickMenuWindow.BrushFromHex("#333940"),
+                Padding = new Thickness(8, 6, 8, 6),
+                FontSize = 13
+            };
+            _keyPlainBox = new System.Windows.Controls.TextBox
+            {
+                Text = cfg.ApiKey ?? "",
+                Background = QuickMenuWindow.BrushFromHex("#1A1E22"),
+                Foreground = QuickMenuWindow.BrushFromHex("#F2F4F5"),
+                CaretBrush = QuickMenuWindow.BrushFromHex("#F2F4F5"),
+                BorderBrush = QuickMenuWindow.BrushFromHex("#333940"),
+                Padding = new Thickness(8, 6, 8, 6),
+                FontSize = 13,
+                Visibility = Visibility.Collapsed
+            };
+            keyContainer.Children.Add(_keyPassBox);
+            keyContainer.Children.Add(_keyPlainBox);
+
+            eyeBtn.Click += (s, e) =>
+            {
+                _keyVisible = !_keyVisible;
+                if (_keyVisible)
+                {
+                    _keyPlainBox.Text = _keyPassBox.Password;
+                    _keyPassBox.Visibility = Visibility.Collapsed;
+                    _keyPlainBox.Visibility = Visibility.Visible;
+                    eyeBtn.Content = "Hide";
+                }
+                else
+                {
+                    _keyPassBox.Password = _keyPlainBox.Text;
+                    _keyPlainBox.Visibility = Visibility.Collapsed;
+                    _keyPassBox.Visibility = Visibility.Visible;
+                    eyeBtn.Content = "Show";
+                }
+            };
+            keyRow.Children.Add(eyeBtn);
+            keyRow.Children.Add(keyContainer);
+            root.Children.Add(keyRow);
+
+            root.Children.Add(new TextBlock
+            {
+                Text = "Stored locally in %APPDATA%\\ZenWrite\\quick-assist.json (never committed to Git).",
+                FontSize = 11,
+                Foreground = QuickMenuWindow.BrushFromHex("#7D8590"),
+                Margin = new Thickness(0, 0, 0, 14)
+            });
+
+            // Model selector
+            root.Children.Add(MakeFieldLabel("AI Model"));
+            _modelCombo = new System.Windows.Controls.ComboBox
+            {
+                Margin = new Thickness(0, 4, 0, 12),
+                Padding = new Thickness(8, 6, 8, 6),
+                FontSize = 13,
+                Foreground = QuickMenuWindow.BrushFromHex("#111827")
+            };
+            string[] modelOptions = new string[]
+            {
+                "auto",
+                "gemini-3.5-flash-lite",
+                "gemini-3.8-flash",
+                "gemini-3.6-flash",
+                "gemini-3.5-flash",
+                "gemini-2.5-flash",
+                "gemini-2.5-flash-lite"
+            };
+            for (int i = 0; i < modelOptions.Length; i++) _modelCombo.Items.Add(modelOptions[i]);
+            _modelCombo.SelectedItem = modelOptions.Contains(cfg.AiModel) ? cfg.AiModel : "auto";
+            root.Children.Add(_modelCombo);
+
+            // Global Hotkey selector
+            root.Children.Add(MakeFieldLabel("Global Quick-Typing Hotkey"));
+            _hotkeyCombo = new System.Windows.Controls.ComboBox
+            {
+                Margin = new Thickness(0, 4, 0, 14),
+                Padding = new Thickness(8, 6, 8, 6),
+                FontSize = 13,
+                Foreground = QuickMenuWindow.BrushFromHex("#111827")
+            };
+            string[] hotkeyOptions = new string[]
+            {
+                "Alt+Q",
+                "Ctrl+Alt+Space",
+                "Alt+W",
+                "Ctrl+Alt+W",
+                "Ctrl+Shift+Space"
+            };
+            for (int i = 0; i < hotkeyOptions.Length; i++) _hotkeyCombo.Items.Add(hotkeyOptions[i]);
+            _hotkeyCombo.SelectedItem = hotkeyOptions.Contains(cfg.HotkeyPreset) ? cfg.HotkeyPreset : "Alt+Q";
+            root.Children.Add(_hotkeyCombo);
+
+            // Toggles
+            _instantCheck = new System.Windows.Controls.CheckBox
+            {
+                Content = "Instant Replace Mode (skip preview card and paste immediately)",
+                IsChecked = cfg.InstantReplace,
+                Foreground = QuickMenuWindow.BrushFromHex("#E6EDF3"),
+                FontSize = 12.5,
+                Margin = new Thickness(0, 0, 0, 10)
+            };
+            root.Children.Add(_instantCheck);
+
+            _startupCheck = new System.Windows.Controls.CheckBox
+            {
+                Content = "Start ZenWrite Quick Assist automatically with Windows",
+                IsChecked = cfg.StartWithWindows,
+                Foreground = QuickMenuWindow.BrushFromHex("#E6EDF3"),
+                FontSize = 12.5,
+                Margin = new Thickness(0, 0, 0, 16)
+            };
+            root.Children.Add(_startupCheck);
+
+            // Save button
+            System.Windows.Controls.Button saveBtn = new System.Windows.Controls.Button
+            {
+                Content = "Save Settings",
+                Background = QuickMenuWindow.BrushFromHex("#00A884"),
+                Foreground = System.Windows.Media.Brushes.White,
+                FontWeight = FontWeights.SemiBold,
+                FontSize = 13.5,
+                Padding = new Thickness(12, 9, 12, 9),
+                BorderThickness = new Thickness(0),
+                Cursor = System.Windows.Input.Cursors.Hand
+            };
+            saveBtn.Click += (s, e) => SaveAndClose();
+            root.Children.Add(saveBtn);
+
+            _statusText = new TextBlock
+            {
+                FontSize = 12,
+                Foreground = QuickMenuWindow.BrushFromHex("#34D399"),
+                HorizontalAlignment = System.Windows.HorizontalAlignment.Center,
+                Margin = new Thickness(0, 8, 0, 0)
+            };
+            root.Children.Add(_statusText);
+
+            Content = root;
+        }
+
+        private static TextBlock MakeFieldLabel(string text)
+        {
+            return new TextBlock
+            {
+                Text = text,
+                FontSize = 12,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = QuickMenuWindow.BrushFromHex("#A8B2BC")
+            };
+        }
+
+        private void SaveAndClose()
+        {
+            string rawKey = _keyVisible ? _keyPlainBox.Text : _keyPassBox.Password;
+            AppSettings updated = new AppSettings
+            {
+                ApiKey = (rawKey ?? "").Trim(),
+                AiModel = _modelCombo.SelectedItem != null ? _modelCombo.SelectedItem.ToString() : "auto",
+                HotkeyPreset = _hotkeyCombo.SelectedItem != null ? _hotkeyCombo.SelectedItem.ToString() : "Alt+Q",
+                InstantReplace = _instantCheck.IsChecked == true,
+                StartWithWindows = _startupCheck.IsChecked == true
+            };
+
+            string hotkeyMsg = _host.UpdateSettings(updated);
+            if (!string.IsNullOrEmpty(hotkeyMsg))
+            {
+                _statusText.Foreground = QuickMenuWindow.BrushFromHex("#FCA5A5");
+                _statusText.Text = hotkeyMsg;
+                return;
+            }
+
+            _statusText.Foreground = QuickMenuWindow.BrushFromHex("#34D399");
+            _statusText.Text = "Saved! Press " + updated.HotkeyPreset + " anywhere to use ZenWrite.";
+            Close();
+        }
+    }
+
+    // =========================================================================
+    // 7. HIDDEN HOTKEY LISTENER + SYSTEM TRAY HOST
+    // =========================================================================
+    internal class QuickAssistHost : IDisposable
+    {
+        private const int HOTKEY_ID = 0x5A57; // 'ZW'
+        private readonly System.Windows.Application _app;
+        private readonly Window _hotkeyHostWindow;
+        private HwndSource _hwndSource;
+        private QuickMenuWindow _menuWindow;
+        private SettingsWindow _settingsWindow;
+        private WinForms.NotifyIcon _trayIcon;
+        private WinForms.ToolStripMenuItem _pauseMenuItem;
+        private WinForms.ToolStripMenuItem _instantMenuItem;
+        private bool _paused;
+        private bool _capturing;
+        private Icon _generatedIcon;
+
+        public AppSettings CurrentSettings { get; private set; }
+
+        public QuickAssistHost(System.Windows.Application app)
+        {
+            _app = app;
+            CurrentSettings = SettingsStore.Load();
+
+            // Invisible message-only style host window for WM_HOTKEY
+            _hotkeyHostWindow = new Window
+            {
+                Width = 0,
+                Height = 0,
+                WindowStyle = WindowStyle.None,
+                ShowInTaskbar = false,
+                ShowActivated = false,
+                Visibility = Visibility.Hidden
+            };
+            WindowInteropHelper helper = new WindowInteropHelper(_hotkeyHostWindow);
+            helper.EnsureHandle();
+            _hwndSource = HwndSource.FromHwnd(helper.Handle);
+            _hwndSource.AddHook(WndProc);
+
+            _menuWindow = new QuickMenuWindow(this);
+            SetupTrayIcon();
+            RegisterConfiguredHotkey();
+
+            // Show helpful tray notification on startup
+            if (GeminiEngine.ParseApiKeys(CurrentSettings.ApiKey).Count == 0)
+            {
+                _trayIcon.ShowBalloonTip(4000, "ZenWrite Quick Assist Ready", "Add your Gemini API key in Settings, then press " + CurrentSettings.HotkeyPreset + " in Antigravity or any app.", WinForms.ToolTipIcon.Info);
+                OpenSettingsWindow();
+            }
+            else
+            {
+                _trayIcon.ShowBalloonTip(3000, "ZenWrite Quick Assist Active", "Press " + CurrentSettings.HotkeyPreset + " inside Antigravity's typing box or any app.", WinForms.ToolTipIcon.Info);
+            }
+        }
+
+        private void SetupTrayIcon()
+        {
+            _generatedIcon = CreateWandTrayIcon();
+            _trayIcon = new WinForms.NotifyIcon
+            {
+                Icon = _generatedIcon,
+                Text = "ZenWrite Quick Assist (" + CurrentSettings.HotkeyPreset + ")",
+                Visible = true
+            };
+
+            WinForms.ContextMenuStrip menu = new WinForms.ContextMenuStrip();
+            menu.Items.Add("Settings...", null, (s, e) => OpenSettingsWindow());
+
+            _instantMenuItem = new WinForms.ToolStripMenuItem("Instant Replace Mode")
+            {
+                CheckOnClick = true,
+                Checked = CurrentSettings.InstantReplace
+            };
+            _instantMenuItem.Click += (s, e) =>
+            {
+                CurrentSettings.InstantReplace = _instantMenuItem.Checked;
+                SettingsStore.Save(CurrentSettings);
+            };
+            menu.Items.Add(_instantMenuItem);
+
+            _pauseMenuItem = new WinForms.ToolStripMenuItem("Pause Global Hotkey")
+            {
+                CheckOnClick = true,
+                Checked = false
+            };
+            _pauseMenuItem.Click += (s, e) =>
+            {
+                _paused = _pauseMenuItem.Checked;
+                if (_paused) UnregisterCurrentHotkey();
+                else RegisterConfiguredHotkey();
+            };
+            menu.Items.Add(_pauseMenuItem);
+
+            menu.Items.Add(new WinForms.ToolStripSeparator());
+            menu.Items.Add("Quit ZenWrite Quick Assist", null, (s, e) =>
+            {
+                Dispose();
+                _app.Shutdown();
+            });
+
+            _trayIcon.ContextMenuStrip = menu;
+            _trayIcon.DoubleClick += (s, e) => OpenSettingsWindow();
+        }
+
+        private static Icon CreateWandTrayIcon()
+        {
+            using (Bitmap bmp = new Bitmap(32, 32))
+            using (Graphics g = Graphics.FromImage(bmp))
+            {
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.Clear(System.Drawing.Color.Transparent);
+
+                // Dark rounded circle badge with emerald ring
+                using (SolidBrush bg = new SolidBrush(System.Drawing.Color.FromArgb(255, 24, 28, 32)))
+                    g.FillEllipse(bg, 1, 1, 30, 30);
+                using (System.Drawing.Pen ring = new System.Drawing.Pen(System.Drawing.Color.FromArgb(255, 0, 168, 132), 2.2f))
+                    g.DrawEllipse(ring, 2, 2, 28, 28);
+
+                // Diagonal magic wand
+                using (System.Drawing.Pen wand = new System.Drawing.Pen(System.Drawing.Color.White, 3.0f))
+                {
+                    wand.StartCap = LineCap.Round;
+                    wand.EndCap = LineCap.Round;
+                    g.DrawLine(wand, 9, 23, 21, 11);
+                }
+
+                // Sparkles
+                using (SolidBrush sp = new SolidBrush(System.Drawing.Color.FromArgb(255, 52, 211, 153)))
+                {
+                    g.FillEllipse(sp, 11, 7, 4, 4);
+                    g.FillEllipse(sp, 22, 16, 4, 4);
+                    g.FillEllipse(sp, 21, 6, 3, 3);
+                }
+
+                IntPtr hIcon = bmp.GetHicon();
+                Icon clone = (Icon)Icon.FromHandle(hIcon).Clone();
+                Native.DestroyIcon(hIcon);
+                return clone;
+            }
+        }
+
+        private bool RegisterConfiguredHotkey()
+        {
+            UnregisterCurrentHotkey();
+            uint mods, vk;
+            SettingsStore.ParseHotkeyPreset(CurrentSettings.HotkeyPreset, out mods, out vk);
+            bool ok = Native.RegisterHotKey(_hwndSource.Handle, HOTKEY_ID, mods, vk);
+            if (_trayIcon != null)
+            {
+                _trayIcon.Text = "ZenWrite Quick Assist (" + CurrentSettings.HotkeyPreset + ")";
+            }
+            return ok;
+        }
+
+        private void UnregisterCurrentHotkey()
+        {
+            if (_hwndSource != null && _hwndSource.Handle != IntPtr.Zero)
+            {
+                Native.UnregisterHotKey(_hwndSource.Handle, HOTKEY_ID);
+            }
+        }
+
+        public string UpdateSettings(AppSettings updated)
+        {
+            CurrentSettings = updated;
+            SettingsStore.Save(updated);
+            if (_instantMenuItem != null) _instantMenuItem.Checked = updated.InstantReplace;
+            if (!_paused)
+            {
+                bool ok = RegisterConfiguredHotkey();
+                if (!ok)
+                {
+                    return "Hotkey " + updated.HotkeyPreset + " is used by another app — try a different preset.";
+                }
+            }
+            return "";
+        }
+
+        public void OpenSettingsWindow()
+        {
+            if (_settingsWindow != null && _settingsWindow.IsLoaded)
+            {
+                _settingsWindow.Activate();
+                return;
+            }
+            _settingsWindow = new SettingsWindow(this);
+            _settingsWindow.Show();
+            _settingsWindow.Activate();
+        }
+
+        private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+        {
+            if (msg == Native.WM_HOTKEY && wParam.ToInt32() == HOTKEY_ID)
+            {
+                handled = true;
+                if (!_paused && !_capturing)
+                {
+                    TriggerQuickAssist();
+                }
+            }
+            return IntPtr.Zero;
+        }
+
+        private void TriggerQuickAssist()
+        {
+            _capturing = true;
+            IntPtr fgHwnd = Native.GetForegroundWindow();
+            string proc = Native.GetProcessName(fgHwnd);
+            string title = Native.GetWindowTitle(fgHwnd);
+            Native.POINT curPt;
+            Native.GetCursorPos(out curPt);
+
+            TargetAppContext ctx = GeminiEngine.ClassifyWindow(fgHwnd, proc, title);
+            ctx.CursorPos = curPt;
+
+            // Backup original clipboard on STA UI thread before background SendInput capture
+            string savedClip;
+            ctx.HadClipboardText = SafeClipboard.TryGetText(out savedClip);
+            ctx.SavedClipboardText = savedClip;
+
+            string sentinel = "__ZW_SENTINEL_" + Guid.NewGuid().ToString("N");
+            SafeClipboard.TrySetText(sentinel);
+
+            Task.Run(() =>
+            {
+                try
+                {
+                    // Wait until user releases Alt/Ctrl/Shift from the hotkey chord
+                    Native.WaitForModifiersRelease(340);
+
+                    // Step 1: Try copying current highlighted selection
+                    Native.SendCtrlKey(Native.VK_C);
+                    Thread.Sleep(95);
+
+                    string afterCopy = "";
+                    _app.Dispatcher.Invoke(() => SafeClipboard.TryGetText(out afterCopy));
+
+                    if (!string.IsNullOrEmpty(afterCopy) && afterCopy != sentinel)
+                    {
+                        ctx.CapturedText = afterCopy;
+                        ctx.WasWholeBox = false;
+                    }
+                    else
+                    {
+                        // Step 2: Nothing selected — select entire typing box & copy
+                        Native.SendCtrlKey(Native.VK_A);
+                        Thread.Sleep(55);
+                        Native.SendCtrlKey(Native.VK_C);
+                        Thread.Sleep(95);
+
+                        string afterAll = "";
+                        _app.Dispatcher.Invoke(() => SafeClipboard.TryGetText(out afterAll));
+
+                        if (!string.IsNullOrEmpty(afterAll) && afterAll != sentinel)
+                        {
+                            ctx.CapturedText = afterAll;
+                            ctx.WasWholeBox = true;
+                        }
+                        else
+                        {
+                            ctx.CapturedText = "";
+                            ctx.WasWholeBox = false;
+                        }
+                    }
+
+                    // Restore original clipboard immediately so user never loses copied items
+                    _app.Dispatcher.Invoke(() =>
+                    {
+                        SafeClipboard.RestoreIfSaved(ctx);
+                        _capturing = false;
+                        _menuWindow.ShowForContext(ctx);
+                    });
+                }
+                catch
+                {
+                    _app.Dispatcher.Invoke(() =>
+                    {
+                        SafeClipboard.RestoreIfSaved(ctx);
+                        _capturing = false;
+                    });
+                }
+            });
+        }
+
+        public void Dispose()
+        {
+            UnregisterCurrentHotkey();
+            if (_trayIcon != null)
+            {
+                _trayIcon.Visible = false;
+                _trayIcon.Dispose();
+                _trayIcon = null;
+            }
+            if (_generatedIcon != null)
+            {
+                _generatedIcon.Dispose();
+                _generatedIcon = null;
+            }
+            if (_hwndSource != null)
+            {
+                _hwndSource.Dispose();
+                _hwndSource = null;
+            }
+        }
+    }
+
+    // =========================================================================
+    // 8. ENTRY POINT + BUILT-IN SELF-TEST RUNNER (--self-test)
+    // =========================================================================
+    public static class Program
+    {
+        [STAThread]
+        public static int Main(string[] args)
+        {
+            // Enforce TLS 1.2 + TLS 1.3 on .NET Framework 4.8 for Google Gemini HTTPS API
+            ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12 | (SecurityProtocolType)12288;
+            try { Native.SetProcessDPIAware(); } catch { }
+
+            if (args != null && args.Length > 0 && string.Equals(args[0], "--self-test", StringComparison.OrdinalIgnoreCase))
+            {
+                return RunSelfTests();
+            }
+
+            bool createdNew;
+            using (Mutex singleInstance = new Mutex(true, "Local\\ZenWriteQuickAssist_SingleInstance_v1", out createdNew))
+            {
+                if (!createdNew)
+                {
+                    WinForms.MessageBox.Show(
+                        "ZenWrite Quick Assist is already running in your Windows System Tray (bottom-right).\n\nRight-click its icon to open Settings.",
+                        "ZenWrite Quick Assist",
+                        WinForms.MessageBoxButtons.OK,
+                        WinForms.MessageBoxIcon.Information);
+                    return 0;
+                }
+
+                System.Windows.Application app = new System.Windows.Application();
+                app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
+                using (QuickAssistHost host = new QuickAssistHost(app))
+                {
+                    app.Run();
+                }
+            }
+            return 0;
+        }
+
+        private static int RunSelfTests()
+        {
+            List<string> results = new List<string>();
+            try
+            {
+                // 1. Multi-key parsing
+                List<string> keys = GeminiEngine.ParseApiKeys("AIzaFakeKeyOne111111, AIzaFakeKeyTwo222222\nAIzaFakeKeyOne111111");
+                if (keys.Count != 2) throw new Exception("Expected 2 deduplicated keys, got " + keys.Count);
+                results.Add("PASS: ParseApiKeys deduplicated 2 keys");
+
+                // 2. Model ladder (aligned with v2.6.8 Gemini 3.5 / 3.8 failover ladder)
+                List<string> ladder = GeminiEngine.GetModelLadder("auto");
+                if (ladder.Count != 6 || ladder[0] != "gemini-3.5-flash-lite" || ladder[1] != "gemini-3.8-flash")
+                    throw new Exception("Unexpected default model ladder");
+                results.Add("PASS: GetModelLadder synced with v2.6.8 (" + string.Join(", ", ladder.ToArray()) + ")");
+
+                // 3. App classification (Antigravity, WhatsApp, Gmail, Slack)
+                TargetAppContext agy = GeminiEngine.ClassifyWindow(IntPtr.Zero, "Antigravity", "ZenWrite - Antigravity");
+                if (agy.Channel != "antigravity" || agy.AppName != "Antigravity") throw new Exception("Antigravity classify failed");
+
+                TargetAppContext wa = GeminiEngine.ClassifyWindow(IntPtr.Zero, "WhatsApp", "WhatsApp");
+                if (wa.Channel != "whatsapp" || wa.AccentHex != "#00A884") throw new Exception("WhatsApp classify failed");
+
+                TargetAppContext gm = GeminiEngine.ClassifyWindow(IntPtr.Zero, "chrome", "Inbox - Gmail - Google Chrome");
+                if (gm.Channel != "email" || gm.AppName != "Gmail") throw new Exception("Gmail classify failed");
+                results.Add("PASS: Window classifier (Antigravity, WhatsApp, Gmail)");
+
+                // 4. Channel-specific prompts
+                string agyPrompt = GeminiEngine.BuildPrompt("clear-prompt", "fix login bug add dark mode", agy, "", "");
+                if (!agyPrompt.Contains("AI Coding & Agent Assistant") || !agyPrompt.Contains("fix login bug add dark mode"))
+                    throw new Exception("Antigravity prompt check failed");
+
+                string waPrompt = GeminiEngine.BuildPrompt("improve", "hey send files pls", wa, "", "");
+                if (!waPrompt.Contains("WhatsApp-native formatting") || !waPrompt.Contains("double asterisks (**bold**)"))
+                    throw new Exception("WhatsApp prompt check failed");
+                results.Add("PASS: Channel-aware prompt builder (Antigravity + WhatsApp)");
+
+                // 5. Missing API key returns structured API_KEY_MISSING without network call
+                AiResult missing = GeminiEngine.GenerateAsync(new AppSettings { ApiKey = "" }, "test", false, false).GetAwaiter().GetResult();
+                if (missing.Ok || missing.Code != "API_KEY_MISSING") throw new Exception("Missing key test failed");
+                results.Add("PASS: Missing API key returns API_KEY_MISSING cleanly");
+
+                // 6. Hotkey parser (default Alt+Q + Ctrl+Alt+Space)
+                uint mods, vk;
+                SettingsStore.ParseHotkeyPreset("Alt+Q", out mods, out vk);
+                if (vk != 0x51 || (mods & Native.MOD_ALT) == 0)
+                    throw new Exception("Default Alt+Q hotkey preset parsing failed");
+                SettingsStore.ParseHotkeyPreset("Ctrl+Alt+Space", out mods, out vk);
+                if (vk != 0x20 || (mods & Native.MOD_CONTROL) == 0 || (mods & Native.MOD_ALT) == 0)
+                    throw new Exception("Ctrl+Alt+Space hotkey preset parsing failed");
+                results.Add("PASS: Hotkey preset parser OK (Alt+Q default + Ctrl+Alt+Space)");
+
+                // 7. WPF Window construction smoke test
+                System.Windows.Application smokeApp = new System.Windows.Application();
+                QuickMenuWindow w = new QuickMenuWindow(null);
+                if (w.AllowsTransparency != true || w.Topmost != true) throw new Exception("WPF window properties mismatch");
+                results.Add("PASS: WPF dark floating QuickMenuWindow instantiated cleanly");
+
+                File.WriteAllLines(System.IO.Path.Combine(System.IO.Path.GetTempPath(), "zenwrite-quickassist-selftest.log"), results.ToArray());
+                return 0;
+            }
+            catch (Exception ex)
+            {
+                results.Add("FAIL: " + ex.ToString());
+                File.WriteAllLines(System.IO.Path.Combine(System.IO.Path.GetTempPath(), "zenwrite-quickassist-selftest.log"), results.ToArray());
+                return 1;
+            }
+        }
+    }
+}
