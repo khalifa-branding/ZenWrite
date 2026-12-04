@@ -27,6 +27,10 @@ using System.Windows.Shapes;
 using Microsoft.Win32;
 using WinForms = System.Windows.Forms;
 
+[assembly: System.Reflection.AssemblyVersion("2.7.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("2.7.0.0")]
+[assembly: System.Reflection.AssemblyProduct("ZenWrite Quick Assist")]
+
 namespace ZenWriteQuickAssist
 {
     // =========================================================================
@@ -737,6 +741,271 @@ namespace ZenWriteQuickAssist
             catch
             {
                 return null;
+            }
+        }
+    }
+
+    // =========================================================================
+    // 3B. AUTO-UPDATE ENGINE (GitHub Manifest + SHA256-Verified Self-Swap)
+    // =========================================================================
+    public class UpdateInfo
+    {
+        public string Version { get; set; }
+        public string ReleasedAt { get; set; }
+        public string Notes { get; set; }
+        public string ExeUrl { get; set; }
+        public string ZipUrl { get; set; }
+        public string Sha256 { get; set; }
+        public bool IsUpdateAvailable { get; set; }
+        public string Error { get; set; }
+
+        public UpdateInfo()
+        {
+            Version = "";
+            ReleasedAt = "";
+            Notes = "";
+            ExeUrl = "";
+            ZipUrl = "";
+            Sha256 = "";
+            IsUpdateAvailable = false;
+            Error = "";
+        }
+    }
+
+    internal static class UpdateEngine
+    {
+        public const string CurrentVersion = "2.7.0";
+        public const string ManifestUrl = "https://raw.githubusercontent.com/khalifa-branding/ZenWrite/main/desktop-assistant/version.json";
+        private static readonly HttpClient UpdateHttp = new HttpClient { Timeout = TimeSpan.FromSeconds(12) };
+
+        static UpdateEngine()
+        {
+            ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
+        }
+
+        public static bool IsNewerVersion(string remoteVersion, string currentVersion)
+        {
+            try
+            {
+                string r = (remoteVersion ?? "").Trim().TrimStart('v', 'V');
+                string c = (currentVersion ?? "").Trim().TrimStart('v', 'V');
+                if (string.IsNullOrEmpty(r) || string.IsNullOrEmpty(c)) return false;
+
+                Version rv;
+                Version cv;
+                if (!Version.TryParse(r, out rv) || !Version.TryParse(c, out cv)) return false;
+                return rv.CompareTo(cv) > 0;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        public static bool IsTrustedDownloadUrl(string url)
+        {
+            if (string.IsNullOrWhiteSpace(url)) return false;
+            string u = url.Trim();
+            return u.StartsWith("https://raw.githubusercontent.com/khalifa-branding/ZenWrite/", StringComparison.OrdinalIgnoreCase)
+                || u.StartsWith("https://github.com/khalifa-branding/ZenWrite/", StringComparison.OrdinalIgnoreCase);
+        }
+
+        public static UpdateInfo ParseUpdateManifest(string json)
+        {
+            UpdateInfo info = new UpdateInfo();
+            try
+            {
+                if (string.IsNullOrWhiteSpace(json))
+                {
+                    info.Error = "Empty update manifest.";
+                    return info;
+                }
+
+                JavaScriptSerializer ser = new JavaScriptSerializer();
+                Dictionary<string, object> dict = ser.Deserialize<Dictionary<string, object>>(json);
+                if (dict == null)
+                {
+                    info.Error = "Invalid update manifest format.";
+                    return info;
+                }
+
+                if (dict.ContainsKey("version") && dict["version"] != null) info.Version = dict["version"].ToString().Trim();
+                if (dict.ContainsKey("releasedAt") && dict["releasedAt"] != null) info.ReleasedAt = dict["releasedAt"].ToString().Trim();
+                if (dict.ContainsKey("notes") && dict["notes"] != null) info.Notes = dict["notes"].ToString().Trim();
+                if (dict.ContainsKey("exeUrl") && dict["exeUrl"] != null) info.ExeUrl = dict["exeUrl"].ToString().Trim();
+                if (dict.ContainsKey("zipUrl") && dict["zipUrl"] != null) info.ZipUrl = dict["zipUrl"].ToString().Trim();
+                if (dict.ContainsKey("sha256") && dict["sha256"] != null) info.Sha256 = dict["sha256"].ToString().Trim().ToLowerInvariant();
+
+                info.IsUpdateAvailable = IsNewerVersion(info.Version, CurrentVersion);
+                return info;
+            }
+            catch (Exception ex)
+            {
+                info.Error = ex.Message;
+                return info;
+            }
+        }
+
+        public static async Task<UpdateInfo> CheckForUpdateAsync()
+        {
+            try
+            {
+                string cacheBusterUrl = ManifestUrl + "?t=" + DateTime.UtcNow.Ticks;
+                using (HttpRequestMessage req = new HttpRequestMessage(HttpMethod.Get, cacheBusterUrl))
+                {
+                    req.Headers.Add("Cache-Control", "no-cache");
+                    req.Headers.Add("User-Agent", "ZenWriteQuickAssist/" + CurrentVersion);
+
+                    using (HttpResponseMessage resp = await UpdateHttp.SendAsync(req).ConfigureAwait(false))
+                    {
+                        string body = await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
+                        if (!resp.IsSuccessStatusCode)
+                        {
+                            return new UpdateInfo { Error = "HTTP " + (int)resp.StatusCode + ": " + resp.ReasonPhrase };
+                        }
+                        return ParseUpdateManifest(body);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                return new UpdateInfo { Error = ex.Message };
+            }
+        }
+
+        private static string ComputeSha256Hex(string filePath)
+        {
+            using (FileStream fs = File.OpenRead(filePath))
+            using (System.Security.Cryptography.SHA256 sha = System.Security.Cryptography.SHA256.Create())
+            {
+                byte[] hash = sha.ComputeHash(fs);
+                StringBuilder sb = new StringBuilder(hash.Length * 2);
+                for (int i = 0; i < hash.Length; i++)
+                {
+                    sb.Append(hash[i].ToString("x2"));
+                }
+                return sb.ToString();
+            }
+        }
+
+        public static async Task<string> DownloadAndLaunchUpdaterAsync(UpdateInfo info, Action<string> onProgress)
+        {
+            try
+            {
+                if (info == null || !info.IsUpdateAvailable)
+                    return "No newer version is available.";
+
+                if (!IsTrustedDownloadUrl(info.ExeUrl))
+                    return "Untrusted download URL blocked by security policy.";
+
+                string currentExe = System.Reflection.Assembly.GetExecutingAssembly().Location;
+                if (string.IsNullOrEmpty(currentExe) || !File.Exists(currentExe))
+                    return "Could not locate current executable path.";
+
+                string targetDir = System.IO.Path.GetDirectoryName(currentExe);
+                try
+                {
+                    string probe = System.IO.Path.Combine(targetDir, ".zw_write_probe_" + Guid.NewGuid().ToString("N"));
+                    File.WriteAllText(probe, "ok");
+                    File.Delete(probe);
+                }
+                catch
+                {
+                    return "Folder is read-only (" + targetDir + "). Download manually from GitHub.";
+                }
+
+                if (onProgress != null) onProgress("Downloading v" + info.Version + "...");
+
+                string safeVer = Regex.Replace(info.Version ?? "new", @"[^0-9A-Za-z._-]", "");
+                string stagedExe = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "ZenWriteQuickAssist_update_" + safeVer + ".exe");
+                if (File.Exists(stagedExe))
+                {
+                    try { File.Delete(stagedExe); } catch { }
+                }
+
+                string downloadUrl = info.ExeUrl + "?t=" + DateTime.UtcNow.Ticks;
+                using (HttpRequestMessage req = new HttpRequestMessage(HttpMethod.Get, downloadUrl))
+                {
+                    req.Headers.Add("Cache-Control", "no-cache");
+                    req.Headers.Add("User-Agent", "ZenWriteQuickAssist/" + CurrentVersion);
+
+                    using (HttpResponseMessage resp = await UpdateHttp.SendAsync(req).ConfigureAwait(false))
+                    {
+                        if (!resp.IsSuccessStatusCode)
+                            return "Download failed: HTTP " + (int)resp.StatusCode;
+
+                        byte[] bytes = await resp.Content.ReadAsByteArrayAsync().ConfigureAwait(false);
+                        if (bytes == null || bytes.Length < 40960)
+                            return "Downloaded file is incomplete or invalid.";
+
+                        // Verify MZ PE header
+                        if (bytes[0] != 0x4D || bytes[1] != 0x5A)
+                            return "Downloaded file is not a valid Windows executable.";
+
+                        File.WriteAllBytes(stagedExe, bytes);
+                    }
+                }
+
+                if (onProgress != null) onProgress("Verifying SHA256 integrity...");
+                if (!string.IsNullOrEmpty(info.Sha256))
+                {
+                    string actualHash = ComputeSha256Hex(stagedExe);
+                    if (!string.Equals(actualHash, info.Sha256, StringComparison.OrdinalIgnoreCase))
+                    {
+                        try { File.Delete(stagedExe); } catch { }
+                        return "SHA256 verification failed. Update aborted for safety.";
+                    }
+                }
+
+                if (onProgress != null) onProgress("Installing v" + info.Version + " & restarting...");
+
+                int pid = Process.GetCurrentProcess().Id;
+                string cmdPath = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "zenwrite_apply_update.cmd");
+                string[] scriptLines = new string[]
+                {
+                    "@echo off",
+                    "setlocal",
+                    "set \"PID=" + pid + "\"",
+                    "set \"SRC=" + stagedExe + "\"",
+                    "set \"DST=" + currentExe + "\"",
+                    ":waitloop",
+                    "tasklist /FI \"PID eq %PID%\" 2>nul | find /I \"%PID%\" >nul",
+                    "if not errorlevel 1 (",
+                    "  ping 127.0.0.1 -n 2 >nul",
+                    "  goto waitloop",
+                    ")",
+                    "set /a TRIES=0",
+                    ":copyloop",
+                    "copy /Y \"%SRC%\" \"%DST%\" >nul 2>&1",
+                    "if errorlevel 1 (",
+                    "  set /a TRIES+=1",
+                    "  if %TRIES% LSS 10 (",
+                    "    ping 127.0.0.1 -n 2 >nul",
+                    "    goto copyloop",
+                    "  )",
+                    "  goto cleanup",
+                    ")",
+                    "start \"\" \"%DST%\"",
+                    ":cleanup",
+                    "del /Q \"%SRC%\" >nul 2>&1",
+                    "del /Q \"%~f0\" >nul 2>&1"
+                };
+                File.WriteAllLines(cmdPath, scriptLines, Encoding.ASCII);
+
+                ProcessStartInfo psi = new ProcessStartInfo
+                {
+                    FileName = "cmd.exe",
+                    Arguments = "/C \"" + cmdPath + "\"",
+                    WindowStyle = ProcessWindowStyle.Hidden,
+                    CreateNoWindow = true,
+                    UseShellExecute = false
+                };
+                Process.Start(psi);
+                return null;
+            }
+            catch (Exception ex)
+            {
+                return ex.Message;
             }
         }
     }
@@ -1695,6 +1964,11 @@ namespace ZenWriteQuickAssist
         private System.Windows.Controls.CheckBox _instantCheck;
         private System.Windows.Controls.CheckBox _startupCheck;
         private TextBlock _statusText;
+        private Border _updateBanner;
+        private TextBlock _updateBannerTitle;
+        private TextBlock _updateBannerNotes;
+        private System.Windows.Controls.Button _updateNowBtn;
+        private System.Windows.Controls.Button _checkUpdateBtn;
 
         public SettingsWindow(QuickAssistHost host)
         {
@@ -1730,7 +2004,7 @@ namespace ZenWriteQuickAssist
 
             root.Children.Add(new TextBlock
             {
-                Text = "\u2728 ZenWrite Quick Assist",
+                Text = "\u2728 ZenWrite Quick Assist  v" + UpdateEngine.CurrentVersion,
                 FontSize = 18,
                 FontWeight = FontWeights.Bold,
                 Foreground = QuickMenuWindow.BrushFromHex("#F2F4F5"),
@@ -1874,11 +2148,71 @@ namespace ZenWriteQuickAssist
                 IsChecked = cfg.StartWithWindows,
                 Foreground = QuickMenuWindow.BrushFromHex("#E6EDF3"),
                 FontSize = 12.5,
-                Margin = new Thickness(0, 0, 0, 16)
+                Margin = new Thickness(0, 0, 0, 12)
             };
             root.Children.Add(_startupCheck);
 
-            // Save button
+            // Auto-Update Banner (visible when an update is found)
+            _updateBanner = new Border
+            {
+                Background = QuickMenuWindow.BrushFromHex("#1A2E28"),
+                BorderBrush = QuickMenuWindow.BrushFromHex("#00A884"),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(6),
+                Padding = new Thickness(10),
+                Margin = new Thickness(0, 0, 0, 12),
+                Visibility = Visibility.Collapsed
+            };
+            StackPanel bannerStack = new StackPanel();
+            _updateBannerTitle = new TextBlock
+            {
+                FontSize = 12.5,
+                FontWeight = FontWeights.Bold,
+                Foreground = QuickMenuWindow.BrushFromHex("#34D399")
+            };
+            _updateBannerNotes = new TextBlock
+            {
+                FontSize = 11.5,
+                Foreground = QuickMenuWindow.BrushFromHex("#D0D7DE"),
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 3, 0, 8)
+            };
+            _updateNowBtn = new System.Windows.Controls.Button
+            {
+                Content = "\u2B07 Update & Restart Now",
+                Background = QuickMenuWindow.BrushFromHex("#00A884"),
+                Foreground = System.Windows.Media.Brushes.White,
+                FontWeight = FontWeights.SemiBold,
+                FontSize = 12.5,
+                Padding = new Thickness(10, 6, 10, 6),
+                BorderThickness = new Thickness(0),
+                Cursor = System.Windows.Input.Cursors.Hand
+            };
+            _updateNowBtn.Click += async (s, e) => await RunOneClickUpdateAsync();
+            bannerStack.Children.Add(_updateBannerTitle);
+            bannerStack.Children.Add(_updateBannerNotes);
+            bannerStack.Children.Add(_updateNowBtn);
+            _updateBanner.Child = bannerStack;
+            root.Children.Add(_updateBanner);
+
+            // Save + Check for Updates buttons
+            DockPanel btnRow = new DockPanel();
+            _checkUpdateBtn = new System.Windows.Controls.Button
+            {
+                Content = "Check for Updates",
+                Background = QuickMenuWindow.BrushFromHex("#22272E"),
+                Foreground = QuickMenuWindow.BrushFromHex("#D0D7DE"),
+                BorderBrush = QuickMenuWindow.BrushFromHex("#333B44"),
+                BorderThickness = new Thickness(1),
+                FontSize = 12.5,
+                Padding = new Thickness(12, 9, 12, 9),
+                Margin = new Thickness(8, 0, 0, 0),
+                Cursor = System.Windows.Input.Cursors.Hand
+            };
+            DockPanel.SetDock(_checkUpdateBtn, Dock.Right);
+            _checkUpdateBtn.Click += async (s, e) => await CheckUpdateInDialogAsync();
+            btnRow.Children.Add(_checkUpdateBtn);
+
             System.Windows.Controls.Button saveBtn = new System.Windows.Controls.Button
             {
                 Content = "Save Settings",
@@ -1891,18 +2225,88 @@ namespace ZenWriteQuickAssist
                 Cursor = System.Windows.Input.Cursors.Hand
             };
             saveBtn.Click += (s, e) => SaveAndClose();
-            root.Children.Add(saveBtn);
+            btnRow.Children.Add(saveBtn);
+            root.Children.Add(btnRow);
 
             _statusText = new TextBlock
             {
                 FontSize = 12,
                 Foreground = QuickMenuWindow.BrushFromHex("#34D399"),
                 HorizontalAlignment = System.Windows.HorizontalAlignment.Center,
+                TextWrapping = TextWrapping.Wrap,
                 Margin = new Thickness(0, 8, 0, 0)
             };
             root.Children.Add(_statusText);
 
             Content = root;
+
+            if (_host != null && _host.AvailableUpdate != null && _host.AvailableUpdate.IsUpdateAvailable)
+            {
+                ShowUpdateBanner(_host.AvailableUpdate);
+            }
+        }
+
+        private void ShowUpdateBanner(UpdateInfo info)
+        {
+            if (info == null || !info.IsUpdateAvailable) return;
+            _updateBannerTitle.Text = "New Version Available: v" + info.Version + " (Current: v" + UpdateEngine.CurrentVersion + ")";
+            _updateBannerNotes.Text = string.IsNullOrEmpty(info.Notes) ? "Click below to download and apply this update automatically." : info.Notes;
+            _updateBanner.Visibility = Visibility.Visible;
+        }
+
+        private async Task CheckUpdateInDialogAsync()
+        {
+            if (_host == null) return;
+            _checkUpdateBtn.IsEnabled = false;
+            _statusText.Foreground = QuickMenuWindow.BrushFromHex("#A8B2BC");
+            _statusText.Text = "Checking for updates...";
+            try
+            {
+                UpdateInfo info = await _host.CheckForUpdatesAsync(false);
+                if (!string.IsNullOrEmpty(info.Error))
+                {
+                    _statusText.Foreground = QuickMenuWindow.BrushFromHex("#FCA5A5");
+                    _statusText.Text = "Update check failed: " + info.Error;
+                }
+                else if (info.IsUpdateAvailable)
+                {
+                    ShowUpdateBanner(info);
+                    _statusText.Foreground = QuickMenuWindow.BrushFromHex("#34D399");
+                    _statusText.Text = "Update v" + info.Version + " found!";
+                }
+                else
+                {
+                    _updateBanner.Visibility = Visibility.Collapsed;
+                    _statusText.Foreground = QuickMenuWindow.BrushFromHex("#34D399");
+                    _statusText.Text = "You're up to date (v" + UpdateEngine.CurrentVersion + ").";
+                }
+            }
+            finally
+            {
+                _checkUpdateBtn.IsEnabled = true;
+            }
+        }
+
+        private async Task RunOneClickUpdateAsync()
+        {
+            if (_host == null) return;
+            _updateNowBtn.IsEnabled = false;
+            _checkUpdateBtn.IsEnabled = false;
+            string err = await _host.InstallAvailableUpdateAsync(msg =>
+            {
+                Dispatcher.Invoke(() =>
+                {
+                    _statusText.Foreground = QuickMenuWindow.BrushFromHex("#34D399");
+                    _statusText.Text = msg;
+                });
+            });
+            if (!string.IsNullOrEmpty(err))
+            {
+                _statusText.Foreground = QuickMenuWindow.BrushFromHex("#FCA5A5");
+                _statusText.Text = err;
+                _updateNowBtn.IsEnabled = true;
+                _checkUpdateBtn.IsEnabled = true;
+            }
         }
 
         private static TextBlock MakeFieldLabel(string text)
@@ -1956,11 +2360,14 @@ namespace ZenWriteQuickAssist
         private WinForms.NotifyIcon _trayIcon;
         private WinForms.ToolStripMenuItem _pauseMenuItem;
         private WinForms.ToolStripMenuItem _instantMenuItem;
+        private WinForms.ToolStripMenuItem _updateMenuItem;
         private bool _paused;
         private bool _capturing;
+        private bool _updateBalloonActive;
         private Icon _generatedIcon;
 
         public AppSettings CurrentSettings { get; private set; }
+        public UpdateInfo AvailableUpdate { get; private set; }
 
         public QuickAssistHost(System.Windows.Application app)
         {
@@ -1996,6 +2403,13 @@ namespace ZenWriteQuickAssist
             {
                 _trayIcon.ShowBalloonTip(3000, "ZenWrite Quick Assist Active", "Press " + CurrentSettings.HotkeyPreset + " inside Antigravity's typing box or any app.", WinForms.ToolTipIcon.Info);
             }
+
+            // Silent background update check shortly after startup
+            Task.Run(async () =>
+            {
+                await Task.Delay(3000).ConfigureAwait(false);
+                await CheckForUpdatesAsync(true).ConfigureAwait(false);
+            });
         }
 
         private void SetupTrayIcon()
@@ -2010,6 +2424,10 @@ namespace ZenWriteQuickAssist
 
             WinForms.ContextMenuStrip menu = new WinForms.ContextMenuStrip();
             menu.Items.Add("Settings...", null, (s, e) => OpenSettingsWindow());
+
+            _updateMenuItem = new WinForms.ToolStripMenuItem("Check for Updates...");
+            _updateMenuItem.Click += async (s, e) => await CheckForUpdatesInteractiveAsync();
+            menu.Items.Add(_updateMenuItem);
 
             _instantMenuItem = new WinForms.ToolStripMenuItem("Instant Replace Mode")
             {
@@ -2045,6 +2463,82 @@ namespace ZenWriteQuickAssist
 
             _trayIcon.ContextMenuStrip = menu;
             _trayIcon.DoubleClick += (s, e) => OpenSettingsWindow();
+            _trayIcon.BalloonTipClicked += (s, e) =>
+            {
+                if (_updateBalloonActive)
+                {
+                    _updateBalloonActive = false;
+                    OpenSettingsWindow();
+                }
+            };
+        }
+
+        public async Task<UpdateInfo> CheckForUpdatesAsync(bool notifyIfAvailable)
+        {
+            UpdateInfo info = await UpdateEngine.CheckForUpdateAsync().ConfigureAwait(false);
+            if (info != null && info.IsUpdateAvailable)
+            {
+                AvailableUpdate = info;
+                _app.Dispatcher.Invoke(() =>
+                {
+                    if (_updateMenuItem != null)
+                    {
+                        _updateMenuItem.Text = "Update Available (v" + info.Version + ")...";
+                    }
+                    if (notifyIfAvailable && _trayIcon != null)
+                    {
+                        _updateBalloonActive = true;
+                        _trayIcon.ShowBalloonTip(
+                            6000,
+                            "ZenWrite Quick Assist v" + info.Version + " Available",
+                            "Click here or open Settings to install in 1 click.",
+                            WinForms.ToolTipIcon.Info);
+                    }
+                });
+            }
+            return info;
+        }
+
+        private async Task CheckForUpdatesInteractiveAsync()
+        {
+            UpdateInfo info = await CheckForUpdatesAsync(false);
+            _app.Dispatcher.Invoke(() =>
+            {
+                if (!string.IsNullOrEmpty(info.Error))
+                {
+                    if (_trayIcon != null)
+                    {
+                        _updateBalloonActive = false;
+                        _trayIcon.ShowBalloonTip(3500, "ZenWrite Update Check", "Could not reach update server: " + info.Error, WinForms.ToolTipIcon.Warning);
+                    }
+                }
+                else if (info.IsUpdateAvailable)
+                {
+                    OpenSettingsWindow();
+                }
+                else
+                {
+                    if (_trayIcon != null)
+                    {
+                        _updateBalloonActive = false;
+                        _trayIcon.ShowBalloonTip(3000, "ZenWrite Quick Assist", "You are running the latest version (v" + UpdateEngine.CurrentVersion + ").", WinForms.ToolTipIcon.Info);
+                    }
+                }
+            });
+        }
+
+        public async Task<string> InstallAvailableUpdateAsync(Action<string> onProgress)
+        {
+            string err = await UpdateEngine.DownloadAndLaunchUpdaterAsync(AvailableUpdate, onProgress);
+            if (string.IsNullOrEmpty(err))
+            {
+                _app.Dispatcher.Invoke(() =>
+                {
+                    Dispose();
+                    _app.Shutdown();
+                });
+            }
+            return err;
         }
 
         private static Icon ExtractAppIconOrFallback()
@@ -2368,6 +2862,28 @@ namespace ZenWriteQuickAssist
                 QuickMenuWindow w = new QuickMenuWindow(null);
                 if (w.AllowsTransparency != true || w.Topmost != true) throw new Exception("WPF window properties mismatch");
                 results.Add("PASS: WPF dark floating QuickMenuWindow instantiated cleanly");
+
+                // 8. Auto-update version comparison, trusted URL check & manifest parser
+                if (!UpdateEngine.IsNewerVersion("2.7.1", "2.7.0") ||
+                    !UpdateEngine.IsNewerVersion("2.10.0", "2.7.0") ||
+                    UpdateEngine.IsNewerVersion("2.7.0", "2.7.0") ||
+                    UpdateEngine.IsNewerVersion("2.6.9", "2.7.0"))
+                {
+                    throw new Exception("UpdateEngine.IsNewerVersion comparison failed");
+                }
+                if (!UpdateEngine.IsTrustedDownloadUrl("https://raw.githubusercontent.com/khalifa-branding/ZenWrite/main/desktop-assistant/ZenWriteQuickAssist.exe") ||
+                    UpdateEngine.IsTrustedDownloadUrl("https://evil.example.com/ZenWriteQuickAssist.exe") ||
+                    UpdateEngine.IsTrustedDownloadUrl("http://raw.githubusercontent.com/khalifa-branding/ZenWrite/main/desktop-assistant/ZenWriteQuickAssist.exe"))
+                {
+                    throw new Exception("UpdateEngine.IsTrustedDownloadUrl security policy check failed");
+                }
+                string sampleManifest = "{\"version\":\"2.8.0\",\"releasedAt\":\"2026-12-05\",\"notes\":\"Bug fixes\",\"exeUrl\":\"https://raw.githubusercontent.com/khalifa-branding/ZenWrite/main/desktop-assistant/ZenWriteQuickAssist.exe\",\"sha256\":\"abc123\"}";
+                UpdateInfo parsed = UpdateEngine.ParseUpdateManifest(sampleManifest);
+                if (!parsed.IsUpdateAvailable || parsed.Version != "2.8.0" || parsed.Sha256 != "abc123")
+                {
+                    throw new Exception("UpdateEngine.ParseUpdateManifest failed");
+                }
+                results.Add("PASS: UpdateEngine version check, URL security guard & manifest parser OK");
 
                 File.WriteAllLines(System.IO.Path.Combine(System.IO.Path.GetTempPath(), "zenwrite-quickassist-selftest.log"), results.ToArray());
                 return 0;

@@ -45,3 +45,16 @@ if ($LASTEXITCODE -ne 0) {
 
 $info = Get-Item $outExe
 Write-Host "Built $outExe ($($info.Length) bytes)"
+
+$versionFile = Join-Path $scriptDir "version.json"
+if (Test-Path $versionFile) {
+    $hash = (Get-FileHash $outExe -Algorithm SHA256).Hash.ToLowerInvariant()
+    $rawJson = Get-Content $versionFile -Raw -Encoding UTF8
+    $updatedJson = [System.Text.RegularExpressions.Regex]::Replace(
+        $rawJson,
+        '"sha256"\s*:\s*"[^"]*"',
+        '"sha256": "' + $hash + '"'
+    )
+    [System.IO.File]::WriteAllText($versionFile, $updatedJson, [System.Text.UTF8Encoding]::new($false))
+    Write-Host "Updated version.json sha256 -> $hash"
+}

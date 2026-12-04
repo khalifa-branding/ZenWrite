@@ -1,0 +1,8 @@
+{
+  "version": "2.7.0",
+  "releasedAt": "2026-12-04",
+  "notes": "Branded app icon, improved Antigravity spelling/grammar handling, and 1-click auto-updater.",
+  "exeUrl": "https://raw.githubusercontent.com/khalifa-branding/ZenWrite/main/desktop-assistant/ZenWriteQuickAssist.exe",
+  "zipUrl": "https://github.com/khalifa-branding/ZenWrite/raw/main/ZenWrite-QuickAssist-Windows.zip",
+  "sha256": "96cfcb32df0656da81f3332b386343c2fa2bff54462cb39d954074aefcb7767b"
+}
