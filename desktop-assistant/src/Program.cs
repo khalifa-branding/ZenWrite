@@ -28,8 +28,8 @@ using System.Windows.Shapes;
 using Microsoft.Win32;
 using WinForms = System.Windows.Forms;
 
-[assembly: System.Reflection.AssemblyVersion("2.8.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("2.8.0.0")]
+[assembly: System.Reflection.AssemblyVersion("2.8.1.0")]
+[assembly: System.Reflection.AssemblyFileVersion("2.8.1.0")]
 [assembly: System.Reflection.AssemblyProduct("ZenWrite Quick Assist")]
 
 namespace ZenWriteQuickAssist
@@ -282,10 +282,25 @@ namespace ZenWriteQuickAssist
         public Native.POINT CursorPos;
     }
 
+    internal class TextFragment
+    {
+        public string Text;
+        public double Left;
+        public double Top;
+        public double Right;
+        public double Bottom;
+    }
+
+    internal class ChatMessage
+    {
+        public string Speaker; // "Other", "You", or ""
+        public string Text;
+    }
+
     internal static class ThreadContextReader
     {
         private static readonly Regex TimeOnlyRx = new Regex(@"^(?:\d{1,2}:\d{2}(?:\s?[AP]M)?|\d{1,2}/\d{1,2}/\d{2,4})$", RegexOptions.IgnoreCase);
-        private static readonly Regex TrailingTimeRx = new Regex(@"(?:\s+\d{1,2}:\d{2}(?:\s?[AP]M)?)+$", RegexOptions.IgnoreCase);
+        private static readonly Regex TrailingLineTimeRx = new Regex(@"(?:\r?\n\s*\d{1,2}:\d{2}(?:\s?[AP]M)?)+$", RegexOptions.IgnoreCase);
         private static readonly HashSet<string> NoiseLabels = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
             "type a message", "write a message", "message", "search", "search or start new chat",
@@ -294,15 +309,16 @@ namespace ZenWriteQuickAssist
             "end-to-end encrypted", "click here for contact info", "unread", "all",
             "favorites", "groups", "new chat", "menu", "settings", "profile",
             "video call", "voice call", "audio call", "gif", "stickers", "reply",
-            "today", "yesterday", "just now", "delivered", "read", "seen"
+            "today", "yesterday", "just now", "delivered", "read", "seen", "open",
+            "double-tap to react", "react", "forwarded", "edited"
         };
 
         public static string CleanText(string raw)
         {
             if (string.IsNullOrEmpty(raw)) return "";
             string s = Regex.Replace(raw, @"[\u200B-\u200F\u202A-\u202E\uFEFF]", "");
+            s = TrailingLineTimeRx.Replace(s.TrimEnd(), "");
             s = Regex.Replace(s, @"\s+", " ").Trim();
-            s = TrailingTimeRx.Replace(s, "").Trim();
             return s;
         }
 
@@ -323,26 +339,144 @@ namespace ZenWriteQuickAssist
             return clean.Substring(0, 65).TrimEnd() + "...";
         }
 
-        private static string TryReadElementText(UIA.AutomationElement el)
+        public static bool BuildConversationFromFragments(
+            List<TextFragment> rawFragments,
+            double chatLeft,
+            double chatRight,
+            string capturedDraft,
+            out string threadContext,
+            out string threadSummary)
         {
-            try
+            threadContext = "";
+            threadSummary = "";
+            if (rawFragments == null || rawFragments.Count == 0) return false;
+
+            string capClean = CleanText(capturedDraft);
+            List<TextFragment> valid = new List<TextFragment>();
+            for (int i = 0; i < rawFragments.Count; i++)
             {
-                string name = el.Current.Name;
-                if (!string.IsNullOrWhiteSpace(name)) return name;
-            }
-            catch { }
-            try
-            {
-                object patObj;
-                if (el.TryGetCurrentPattern(UIA.ValuePattern.Pattern, out patObj))
+                TextFragment f = rawFragments[i];
+                if (f == null) continue;
+                string txt = CleanText(f.Text);
+                if (IsNoiseText(txt)) continue;
+                if (!string.IsNullOrEmpty(capClean) && string.Equals(txt, capClean, StringComparison.OrdinalIgnoreCase)) continue;
+                valid.Add(new TextFragment
                 {
-                    UIA.ValuePattern vp = patObj as UIA.ValuePattern;
-                    if (vp != null && !vp.Current.IsReadOnly) return "";
-                    if (vp != null && !string.IsNullOrWhiteSpace(vp.Current.Value)) return vp.Current.Value;
+                    Text = txt,
+                    Left = f.Left,
+                    Top = f.Top,
+                    Right = f.Right,
+                    Bottom = f.Bottom
+                });
+            }
+            if (valid.Count == 0) return false;
+
+            valid.Sort((a, b) =>
+            {
+                int rowA = (int)Math.Round(a.Top / 6.0);
+                int rowB = (int)Math.Round(b.Top / 6.0);
+                if (rowA != rowB) return rowA.CompareTo(rowB);
+                return a.Left.CompareTo(b.Left);
+            });
+
+            double chatWidth = Math.Max(200.0, chatRight - chatLeft);
+            double chatMid = chatLeft + (chatWidth * 0.5);
+            double rightEdgePad = Math.Max(130.0, chatWidth * 0.22);
+            double leftEdgePad = Math.Max(90.0, chatWidth * 0.14);
+
+            List<ChatMessage> bubbles = new List<ChatMessage>();
+            double prevBottom = double.MinValue;
+            for (int i = 0; i < valid.Count; i++)
+            {
+                TextFragment f = valid[i];
+                string speaker = "";
+                if (f.Left > chatLeft + (chatWidth * 0.22) && f.Right > chatRight - rightEdgePad)
+                {
+                    speaker = "You";
+                }
+                else if (f.Left < chatMid - 10.0 && f.Right < chatRight - leftEdgePad)
+                {
+                    speaker = "Other";
+                }
+
+                if (bubbles.Count > 0 && string.Equals(bubbles[bubbles.Count - 1].Text, f.Text, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                // Skip embedded duplicate substring (e.g., Text child inside a ListItem that already includes it)
+                if (bubbles.Count > 0 &&
+                    bubbles[bubbles.Count - 1].Text.IndexOf(f.Text, StringComparison.OrdinalIgnoreCase) >= 0 &&
+                    Math.Abs(f.Top - prevBottom) < 35.0)
+                {
+                    continue;
+                }
+
+                if (bubbles.Count > 0 &&
+                    bubbles[bubbles.Count - 1].Speaker == speaker &&
+                    speaker != "" &&
+                    (f.Top - prevBottom) <= 26.0)
+                {
+                    bubbles[bubbles.Count - 1].Text += " " + f.Text;
+                }
+                else
+                {
+                    bubbles.Add(new ChatMessage { Speaker = speaker, Text = f.Text });
+                }
+                prevBottom = Math.Max(prevBottom, f.Bottom);
+            }
+
+            if (bubbles.Count == 0) return false;
+
+            int startIdx = Math.Max(0, bubbles.Count - 10);
+            List<ChatMessage> recent = bubbles.GetRange(startIdx, bubbles.Count - startIdx);
+
+            // Identify trailing incoming messages ("Other") to reply to
+            List<ChatMessage> unansweredIncoming = new List<ChatMessage>();
+            for (int i = recent.Count - 1; i >= 0; i--)
+            {
+                if (recent[i].Speaker == "You")
+                {
+                    if (unansweredIncoming.Count > 0) break;
+                    continue;
+                }
+                unansweredIncoming.Insert(0, recent[i]);
+                if (recent[i].Speaker == "" && unansweredIncoming.Count >= 2) break;
+            }
+            if (unansweredIncoming.Count == 0)
+            {
+                unansweredIncoming.Add(recent[recent.Count - 1]);
+            }
+
+            StringBuilder sb = new StringBuilder();
+            sb.AppendLine("LATEST UNANSWERED INCOMING MESSAGE(S) TO REPLY TO:");
+            int totalChars = 0;
+            for (int i = 0; i < unansweredIncoming.Count; i++)
+            {
+                string line = unansweredIncoming[i].Text;
+                if (line.Length > 420) line = line.Substring(0, 417) + "...";
+                sb.Append("- ").AppendLine(line);
+                totalChars += line.Length;
+            }
+
+            if (recent.Count > unansweredIncoming.Count)
+            {
+                sb.AppendLine();
+                sb.AppendLine("Recent conversation (oldest to newest):");
+                for (int i = 0; i < recent.Count; i++)
+                {
+                    string who = string.IsNullOrEmpty(recent[i].Speaker) ? "Msg" : recent[i].Speaker;
+                    string item = recent[i].Text;
+                    if (item.Length > 260) item = item.Substring(0, 257) + "...";
+                    if (totalChars + item.Length > 2200) break;
+                    sb.Append("- ").Append(who).Append(": ").AppendLine(item);
+                    totalChars += item.Length;
                 }
             }
-            catch { }
-            return "";
+
+            threadContext = sb.ToString().Trim();
+            threadSummary = SummarizeLatest(unansweredIncoming[unansweredIncoming.Count - 1].Text);
+            return !string.IsNullOrEmpty(threadContext);
         }
 
         public static void CaptureIntoContext(TargetAppContext ctx, IntPtr hwnd, string savedClipboard, int timeoutMs)
@@ -359,43 +493,90 @@ namespace ZenWriteQuickAssist
                         Rect winRect = Rect.Empty;
                         try { winRect = root.Current.BoundingRectangle; } catch { }
 
-                        List<string> collected = new List<string>();
-                        int nodesVisited = 0;
-                        UIA.TreeWalker walker = UIA.TreeWalker.ControlViewWalker;
-                        WalkMessages(walker, root, 0, 18, ref nodesVisited, 450, sw, timeoutMs, winRect, ctx.Channel, collected);
+                        // Single-IPC CacheRequest penetrates deep WebView2/Chromium DOMs (WhatsApp Desktop, Chrome, Teams)
+                        UIA.CacheRequest cacheReq = new UIA.CacheRequest();
+                        cacheReq.TreeScope = UIA.TreeScope.Element;
+                        cacheReq.AutomationElementMode = UIA.AutomationElementMode.None;
+                        cacheReq.Add(UIA.AutomationElement.NameProperty);
+                        cacheReq.Add(UIA.AutomationElement.ControlTypeProperty);
+                        cacheReq.Add(UIA.AutomationElement.BoundingRectangleProperty);
+                        cacheReq.Add(UIA.AutomationElement.IsOffscreenProperty);
+                        cacheReq.Add(UIA.AutomationElement.IsKeyboardFocusableProperty);
 
-                        if (collected.Count > 0)
+                        UIA.AutomationElement searchRoot = root;
+                        try
                         {
-                            List<string> filtered = new List<string>();
-                            string capClean = CleanText(ctx.CapturedText);
-                            string prev = "";
-                            for (int i = 0; i < collected.Count; i++)
+                            UIA.AutomationElement docEl = root.FindFirst(
+                                UIA.TreeScope.Descendants,
+                                new UIA.PropertyCondition(UIA.AutomationElement.ControlTypeProperty, UIA.ControlType.Document));
+                            if (docEl != null) searchRoot = docEl;
+                        }
+                        catch { }
+
+                        if (sw.ElapsedMilliseconds < timeoutMs)
+                        {
+                            UIA.Condition cond = new UIA.OrCondition(
+                                new UIA.PropertyCondition(UIA.AutomationElement.ControlTypeProperty, UIA.ControlType.Text),
+                                new UIA.PropertyCondition(UIA.AutomationElement.ControlTypeProperty, UIA.ControlType.ListItem));
+
+                            UIA.AutomationElementCollection found = null;
+                            using (cacheReq.Activate())
                             {
-                                string msg = CleanText(collected[i]);
-                                if (IsNoiseText(msg)) continue;
-                                if (!string.IsNullOrEmpty(capClean) && string.Equals(msg, capClean, StringComparison.OrdinalIgnoreCase)) continue;
-                                if (string.Equals(msg, prev, StringComparison.OrdinalIgnoreCase)) continue;
-                                filtered.Add(msg);
-                                prev = msg;
+                                found = searchRoot.FindAll(UIA.TreeScope.Descendants, cond);
                             }
 
-                            if (filtered.Count > 0)
+                            if (found != null && found.Count > 0)
                             {
-                                int startIdx = Math.Max(0, filtered.Count - 8);
-                                StringBuilder sb = new StringBuilder();
-                                int totalChars = 0;
-                                for (int i = startIdx; i < filtered.Count; i++)
+                                bool wideSplit = !winRect.IsEmpty && winRect.Width >= 680 &&
+                                    (ctx.Channel == "whatsapp" || ctx.Channel == "chat" || ctx.Channel == "email");
+                                double chatLeft = wideSplit ? winRect.Left + (winRect.Width * 0.27) : (winRect.IsEmpty ? 0 : winRect.Left);
+                                double chatRight = winRect.IsEmpty ? 1200 : winRect.Right;
+
+                                List<TextFragment> fragments = new List<TextFragment>();
+                                int limit = Math.Min(found.Count, 800);
+                                for (int i = 0; i < limit; i++)
                                 {
-                                    string item = filtered[i];
-                                    if (item.Length > 340) item = item.Substring(0, 337) + "...";
-                                    if (totalChars + item.Length > 1600 && sb.Length > 0) break;
-                                    sb.Append("- ").AppendLine(item);
-                                    totalChars += item.Length;
+                                    if (sw.ElapsedMilliseconds >= timeoutMs) break;
+                                    try
+                                    {
+                                        UIA.AutomationElement el = found[i];
+                                        if (el.Cached.IsOffscreen) continue;
+                                        if (el.Cached.IsKeyboardFocusable && el.Cached.ControlType == UIA.ControlType.Edit) continue;
+
+                                        Rect rect = el.Cached.BoundingRectangle;
+                                        if (rect.IsEmpty || rect.Width <= 1 || rect.Height <= 1) continue;
+
+                                        if (!winRect.IsEmpty)
+                                        {
+                                            // Skip top window/chat header and bottom compose bar
+                                            if (rect.Top < winRect.Top + 68) continue;
+                                            if (rect.Bottom > winRect.Bottom - 62) continue;
+                                            if (wideSplit && rect.Left < chatLeft && rect.Width < winRect.Width * 0.45) continue;
+                                        }
+
+                                        string name = el.Cached.Name;
+                                        if (string.IsNullOrWhiteSpace(name)) continue;
+
+                                        fragments.Add(new TextFragment
+                                        {
+                                            Text = name,
+                                            Left = rect.Left,
+                                            Top = rect.Top,
+                                            Right = rect.Right,
+                                            Bottom = rect.Bottom
+                                        });
+                                    }
+                                    catch { }
                                 }
-                                ctx.ThreadContext = sb.ToString().Trim();
-                                ctx.ThreadSummary = SummarizeLatest(filtered[filtered.Count - 1]);
-                                ctx.ThreadSource = "window";
-                                return;
+
+                                string builtCtx, builtSummary;
+                                if (BuildConversationFromFragments(fragments, chatLeft, chatRight, ctx.CapturedText, out builtCtx, out builtSummary))
+                                {
+                                    ctx.ThreadContext = builtCtx;
+                                    ctx.ThreadSummary = builtSummary;
+                                    ctx.ThreadSource = "window";
+                                    return;
+                                }
                             }
                         }
                     }
@@ -413,75 +594,9 @@ namespace ZenWriteQuickAssist
                 !IsNoiseText(clipClean) &&
                 !string.Equals(clipClean, capturedClean, StringComparison.OrdinalIgnoreCase))
             {
-                ctx.ThreadContext = "- " + clipClean;
+                ctx.ThreadContext = "LATEST UNANSWERED INCOMING MESSAGE(S) TO REPLY TO:\n- " + clipClean;
                 ctx.ThreadSummary = SummarizeLatest(clipClean);
                 ctx.ThreadSource = "clipboard";
-            }
-        }
-
-        private static void WalkMessages(
-            UIA.TreeWalker walker,
-            UIA.AutomationElement node,
-            int depth,
-            int maxDepth,
-            ref int nodesVisited,
-            int maxNodes,
-            Stopwatch sw,
-            int timeoutMs,
-            Rect winRect,
-            string channel,
-            List<string> outList)
-        {
-            if (node == null || depth > maxDepth || nodesVisited >= maxNodes || sw.ElapsedMilliseconds >= timeoutMs)
-            {
-                return;
-            }
-            nodesVisited++;
-
-            UIA.ControlType ct = null;
-            Rect rect = Rect.Empty;
-            bool isKeyboardFocusable = false;
-            try
-            {
-                ct = node.Current.ControlType;
-                rect = node.Current.BoundingRectangle;
-                isKeyboardFocusable = node.Current.IsKeyboardFocusable;
-            }
-            catch
-            {
-                return;
-            }
-
-            // Skip left chat-list pane and bottom composer bar in wide desktop chat windows
-            if (!winRect.IsEmpty && !rect.IsEmpty && winRect.Width >= 700 &&
-                (channel == "whatsapp" || channel == "chat" || channel == "email"))
-            {
-                if (rect.Left < winRect.Left + (winRect.Width * 0.27) && rect.Width < (winRect.Width * 0.45))
-                {
-                    return;
-                }
-                if (rect.Top > winRect.Bottom - 82 && rect.Height < 120)
-                {
-                    return;
-                }
-            }
-
-            bool isCandidate = (ct == UIA.ControlType.ListItem || ct == UIA.ControlType.Text || ct == UIA.ControlType.Document);
-            if (isCandidate && !(ct == UIA.ControlType.Edit && isKeyboardFocusable))
-            {
-                string txt = CleanText(TryReadElementText(node));
-                if (!string.IsNullOrEmpty(txt) && txt.Length >= 2 && !IsNoiseText(txt))
-                {
-                    outList.Add(txt);
-                }
-            }
-
-            UIA.AutomationElement child = null;
-            try { child = walker.GetFirstChild(node); } catch { }
-            while (child != null && nodesVisited < maxNodes && sw.ElapsedMilliseconds < timeoutMs)
-            {
-                WalkMessages(walker, child, depth + 1, maxDepth, ref nodesVisited, maxNodes, sw, timeoutMs, winRect, channel, outList);
-                try { child = walker.GetNextSibling(child); } catch { child = null; }
             }
         }
     }
@@ -759,13 +874,13 @@ namespace ZenWriteQuickAssist
             {
                 case "write-reply":
                     if (threadCtx.Length > 0 && safeDraft.Length > 0 && safeCustom.Length > 0)
-                        task = "Task: Write a direct, context-aware reply to the conversation messages below, incorporating the user's rough draft and specific direction: \"" + safeCustom + "\". Address every concrete point or request raised; never output generic filler.";
+                        task = "Task: Write You's direct, smart, context-aware reply to Other's latest incoming message(s) below, incorporating the user's rough draft and specific direction: \"" + safeCustom + "\". Match the language, tone, and conciseness of the chat. Address every concrete question or detail raised; never output generic filler.";
                     else if (threadCtx.Length > 0 && safeCustom.Length > 0)
-                        task = "Task: Write a direct, context-aware reply to the conversation messages below following the user's instruction: \"" + safeCustom + "\". Address every concrete point raised; never output generic filler.";
+                        task = "Task: Write You's direct, smart, context-aware reply to Other's latest incoming message(s) below following the user's instruction: \"" + safeCustom + "\". Match the chat's language and tone, address every point directly, and never output generic filler.";
                     else if (threadCtx.Length > 0 && safeDraft.Length > 0)
-                        task = "Task: Turn the user's rough draft into a clear, natural, ready-to-send reply directly answering the latest message(s) below.";
+                        task = "Task: Turn the user's rough draft into You's clear, natural, ready-to-send reply directly answering Other's latest incoming message(s) below, preserving the chat's language and tone.";
                     else if (threadCtx.Length > 0)
-                        task = "Task: Write a natural, practical, context-aware reply that directly addresses EVERY specific point, question, or request in the latest incoming message(s) below without inventing fake URLs or unavailable facts. Never reply with generic filler like 'How can I help you today?'.";
+                        task = "Task: Write You's natural, smart, context-aware reply that directly addresses EVERY concrete question, detail, or request in Other's LATEST UNANSWERED INCOMING MESSAGE(S) below. Match the exact language/script/tone of the chat (e.g. English or Hinglish), acknowledge specific points accurately without inventing unavailable facts or URLs, and never reply with generic filler like 'How can I help you today?'.";
                     else if (safeDraft.Length > 0 && safeCustom.Length > 0)
                         task = "Task: Expand and polish the user's draft into a clear, ready-to-send reply following this instruction: \"" + safeCustom + "\".";
                     else if (safeDraft.Length > 0)
@@ -1010,7 +1125,7 @@ namespace ZenWriteQuickAssist
 
     internal static class UpdateEngine
     {
-        public const string CurrentVersion = "2.8.0";
+        public const string CurrentVersion = "2.8.1";
         public const string ManifestUrl = "https://raw.githubusercontent.com/khalifa-branding/ZenWrite/main/desktop-assistant/version.json";
         private static readonly HttpClient UpdateHttp = new HttpClient { Timeout = TimeSpan.FromSeconds(12) };
 
@@ -2004,6 +2119,27 @@ namespace ZenWriteQuickAssist
             string prompt = GeminiEngine.BuildPrompt(actionId, draft, _ctx, customInstr, targetLang);
 
             RenderLoading(label);
+
+            if (actionId == "write-reply" && _ctx != null && string.IsNullOrWhiteSpace(_ctx.ThreadContext) && _ctx.Hwnd != IntPtr.Zero)
+            {
+                await Task.Run(() => ThreadContextReader.CaptureIntoContext(_ctx, _ctx.Hwnd, _ctx.SavedClipboardText, 1200));
+                if (mySeq != _requestSeq || !IsVisible) return;
+                prompt = GeminiEngine.BuildPrompt(actionId, draft, _ctx, customInstr, targetLang);
+            }
+
+            if (actionId == "write-reply" &&
+                string.IsNullOrWhiteSpace(_ctx != null ? _ctx.ThreadContext : "") &&
+                string.IsNullOrWhiteSpace(draft) &&
+                string.IsNullOrWhiteSpace(customInstr))
+            {
+                RenderResult(new AiResult
+                {
+                    Ok = false,
+                    Code = "NO_CHAT_CONTEXT",
+                    Error = "Couldn't read chat messages automatically from this window. Copy the incoming message (Ctrl+C) before pressing Alt+Q, or click Back to type a quick draft."
+                });
+                return;
+            }
 
             AiResult res = await GeminiEngine.GenerateAsync(cfg, prompt, actionId == "grammar", regenerate);
             if (mySeq != _requestSeq || !IsVisible) return;
@@ -3023,7 +3159,7 @@ namespace ZenWriteQuickAssist
 
                     if (threadReadTask != null)
                     {
-                        try { threadReadTask.Wait(180); } catch { }
+                        try { threadReadTask.Wait(350); } catch { }
                     }
 
                     // Restore original clipboard immediately so user never loses copied items
@@ -3198,14 +3334,31 @@ namespace ZenWriteQuickAssist
                 {
                     throw new Exception("ThreadContextReader.IsNoiseText filter failed");
                 }
-                wa.ThreadContext = "- Can you share the PDF by 5pm?";
-                wa.ThreadSummary = "Can you share the PDF by 5pm?";
+                List<TextFragment> sampleFrags = new List<TextFragment>
+                {
+                    new TextFragment { Text = "Hey are we still meeting at 4pm?", Left = 350, Top = 180, Right = 540, Bottom = 210 },
+                    new TextFragment { Text = "Yes, let's make it 4:30pm", Left = 760, Top = 230, Right = 980, Bottom = 260 },
+                    new TextFragment { Text = "Can you share the PDF by 5pm?", Left = 350, Top = 285, Right = 560, Bottom = 315 }
+                };
+                string builtCtx, builtSummary;
+                if (!ThreadContextReader.BuildConversationFromFragments(sampleFrags, 280, 1000, "", out builtCtx, out builtSummary))
+                {
+                    throw new Exception("BuildConversationFromFragments failed");
+                }
+                if (!builtCtx.Contains("Other: Hey are we still meeting") ||
+                    !builtCtx.Contains("You: Yes, let's make it 4:30pm") ||
+                    builtSummary != "Can you share the PDF by 5pm?")
+                {
+                    throw new Exception("Unexpected conversation attribution: " + builtCtx);
+                }
+                wa.ThreadContext = builtCtx;
+                wa.ThreadSummary = builtSummary;
                 string waReplyPrompt = GeminiEngine.BuildPrompt("write-reply", "", wa, "", "");
                 if (!waReplyPrompt.Contains("Can you share the PDF by 5pm?") || !waReplyPrompt.Contains("WhatsApp-native formatting"))
                 {
                     throw new Exception("WhatsApp write-reply prompt builder failed");
                 }
-                results.Add("PASS: ThreadContextReader & Write-a-reply prompt builder OK");
+                results.Add("PASS: ThreadContextReader spatial bubble attribution & Write-a-reply prompt OK");
 
                 File.WriteAllLines(System.IO.Path.Combine(System.IO.Path.GetTempPath(), "zenwrite-quickassist-selftest.log"), results.ToArray());
                 return 0;
