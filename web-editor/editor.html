@@ -387,7 +387,7 @@
         }
 
         .zen-active .sidebar-edge-tab {
-            display: none !important;
+            display: flex;
         }
 
         /* Menu Toggle Button Styling */
@@ -585,6 +585,56 @@
             display: inline-block;
         }
 
+        /* Explicit High-Contrast Selection Styling Across Both Panes */
+        ::selection,
+        .editor-textarea::selection,
+        .preview-content::selection {
+            background: rgba(226, 184, 116, 0.36);
+            color: inherit;
+        }
+
+        /* Desktop 3-Mode View Switcher (Write | Split | Read) */
+        .view-mode-switcher {
+            display: inline-flex;
+            align-items: center;
+            background-color: var(--bg-secondary);
+            border: 1px solid var(--border-color);
+            border-radius: 20px;
+            padding: 3px;
+            gap: 2px;
+            height: 38px;
+            box-sizing: border-box;
+        }
+
+        .view-mode-btn {
+            background: transparent;
+            border: none;
+            color: var(--text-secondary);
+            font-family: 'Outfit', sans-serif;
+            font-size: 0.78rem;
+            font-weight: 500;
+            padding: 0 11px;
+            height: 30px;
+            border-radius: 16px;
+            cursor: pointer;
+            display: inline-flex;
+            align-items: center;
+            gap: 5px;
+            transition: background-color 0.15s ease, color 0.15s ease;
+            white-space: nowrap;
+        }
+
+        .view-mode-btn:hover {
+            color: var(--text-primary);
+            background-color: var(--bg-tertiary);
+        }
+
+        .view-mode-btn.active {
+            background-color: var(--accent-glow);
+            color: var(--accent-color);
+            font-weight: 600;
+        }
+
         @media (max-width: 820px) {
             .m3-btn-label {
                 display: none;
@@ -625,6 +675,44 @@
             flex: 1 1 0;
             min-width: 240px;
             border-left: none;
+        }
+
+        /* Single-Pane Expanded Writing Mode & Reading Mode */
+        .editor-container.view-mode-editor #previewPane,
+        .editor-container.view-mode-editor #paneResizer {
+            display: none !important;
+        }
+
+        .editor-container.view-mode-editor #editorPane {
+            flex: 1 1 100% !important;
+            max-width: 100% !important;
+        }
+
+        .editor-container.view-mode-editor #editorPane .editor-textarea-wrapper {
+            max-width: 820px;
+            width: 100%;
+            margin: 0 auto;
+        }
+
+        .editor-container.view-mode-preview #editorPane,
+        .editor-container.view-mode-preview #paneResizer {
+            display: none !important;
+        }
+
+        .editor-container.view-mode-preview #previewPane {
+            flex: 1 1 100% !important;
+            max-width: 100% !important;
+            border-left: none;
+        }
+
+        .editor-container.view-mode-preview #previewPane .preview-content {
+            max-width: 780px;
+            width: 100%;
+            margin: 0 auto;
+            padding: 36px 40px;
+            font-size: 1.08rem;
+            line-height: 1.78;
+            box-sizing: border-box;
         }
 
         /* Pane Resizer / Central Curtain Splitter */
@@ -784,6 +872,12 @@
             background-color: var(--bg-tertiary);
             color: var(--text-primary);
             border-color: var(--border-color);
+        }
+
+        .studio-header-btn.active {
+            background-color: var(--accent-glow);
+            color: var(--accent-color);
+            border-color: rgba(226, 184, 116, 0.45);
         }
 
         /* Bottom Studio Feedback Bar (NotebookLM Style) */
@@ -967,7 +1061,7 @@
         }
 
         .format-tool-btn:disabled {
-            opacity: 0.35;
+            opacity: 0.48;
             cursor: not-allowed;
             pointer-events: none;
         }
@@ -2264,13 +2358,31 @@
             background-color: var(--bg-secondary);
             border: 1px solid var(--border-color);
             border-radius: 12px;
-            padding: 2px 8px;
+            padding: 3px 9px;
+            font-family: 'Outfit', sans-serif;
             font-weight: 500;
+            cursor: pointer;
+            transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+        }
+
+        .capsule-source-chip:hover {
+            color: var(--text-primary);
+            border-color: var(--text-secondary);
+        }
+
+        .capsule-source-chip.active {
+            color: var(--accent-color);
+            background-color: var(--accent-glow);
+            border-color: rgba(226, 184, 116, 0.45);
         }
 
         .capsule-source-chip i {
             color: var(--accent-color);
             font-size: 0.75rem;
+        }
+
+        .capsule-source-chip:not(.active) i {
+            color: var(--text-secondary);
         }
 
         .gemini-capsule-send-btn {
@@ -3291,6 +3403,7 @@
             .header-actions #themeToggle,
             .header-actions #soundToggle,
             .header-actions #splitToggle,
+            .header-actions #viewModeSwitcher,
             .header-actions #zenToggle,
             .header-actions #headerCopyDropdown,
             .header-actions #aiDrawerToggle,
@@ -3554,6 +3667,15 @@
                 page-break-inside: avoid;
             }
         }
+
+        @media (prefers-reduced-motion: reduce) {
+            *, *::before, *::after {
+                animation-duration: 0.01ms !important;
+                animation-iteration-count: 1 !important;
+                transition-duration: 0.01ms !important;
+                scroll-behavior: auto !important;
+            }
+        }
     </style>
 </head>
 <body>
@@ -3628,36 +3750,26 @@
                     <i class="ti ti-plus" aria-hidden="true"></i> <span class="m3-btn-label">New</span>
                 </button>
 
-                <!-- Unified Header Clipboard Copy Dropdown -->
-                <div class="pane-dropdown" id="headerCopyDropdown">
-                    <button class="m3-pill-btn icon-btn" id="headerCopyBtn" data-tooltip="Copy Content" aria-label="Copy document or selection" aria-haspopup="true" aria-expanded="false">
-                        <i class="ti ti-copy" aria-hidden="true"></i> <span class="m3-btn-label">Copy</span> <i class="ti ti-chevron-down" style="font-size: 0.7rem; opacity: 0.7; margin-left: 2px;"></i>
+                <!-- Desktop 3-Mode Workspace View Switcher -->
+                <div class="view-mode-switcher" id="viewModeSwitcher" role="tablist" aria-label="Workspace View Mode">
+                    <button type="button" class="view-mode-btn" id="viewModeEditorBtn" data-view-mode="editor" role="tab" aria-selected="false" title="Writing Mode (Alt+1)">
+                        <i class="ti ti-edit" aria-hidden="true"></i> <span class="m3-btn-label">Write</span>
                     </button>
-                    <div class="pane-dropdown-menu" id="headerCopyMenu" role="menu" style="width: 210px; right: 0;">
-                        <div class="dropdown-section-title" role="presentation">Clipboard Export</div>
-                        <button class="pane-dropdown-item" id="copyMarkdownOption" role="menuitem" tabindex="-1">
-                            <i class="ti ti-markdown" aria-hidden="true"></i> <span>Copy Markdown</span>
-                        </button>
-                        <button class="pane-dropdown-item" id="copyRichTextOption" role="menuitem" tabindex="-1">
-                            <i class="ti ti-typography" aria-hidden="true"></i> <span>Copy Rich Text</span>
-                        </button>
-                        <button class="pane-dropdown-item" id="copyHtmlOption" role="menuitem" tabindex="-1">
-                            <i class="ti ti-code" aria-hidden="true"></i> <span>Copy HTML Source</span>
-                        </button>
-                    </div>
+                    <button type="button" class="view-mode-btn active" id="viewModeSplitBtn" data-view-mode="split" role="tab" aria-selected="true" title="Split View (Alt+2)">
+                        <i class="ti ti-layout-columns" aria-hidden="true"></i> <span class="m3-btn-label">Split</span>
+                    </button>
+                    <button type="button" class="view-mode-btn" id="viewModePreviewBtn" data-view-mode="preview" role="tab" aria-selected="false" title="Reading Mode (Alt+3)">
+                        <i class="ti ti-book" aria-hidden="true"></i> <span class="m3-btn-label">Read</span>
+                    </button>
                 </div>
 
-                <button class="m3-pill-btn icon-btn" id="splitToggle" data-tooltip="Toggle Studio Preview" aria-label="Toggle Markdown Preview Pane">
-                    <i class="ti ti-layout-columns" aria-hidden="true"></i> <span class="m3-btn-label">Studio</span>
+                <button class="m3-pill-btn icon-btn accent" id="aiDrawerToggle" data-tooltip="AI Assistant & Audit" aria-label="Open AI Assistant Drawer" aria-pressed="false">
+                    <i class="ti ti-sparkles" aria-hidden="true"></i> <span class="m3-btn-label">AI Assistant</span>
                 </button>
 
-                <button class="m3-pill-btn icon-btn accent" id="aiDrawerToggle" data-tooltip="AI Assistant & Audit" aria-label="Open AI Assistant Drawer">
-                    <i class="ti ti-sparkles" aria-hidden="true"></i> <span class="m3-btn-label">AI Studio</span>
-                </button>
-
-                <button class="icon-btn" id="themeToggle" data-tooltip="Toggle Theme" aria-label="Toggle Light and Dark Theme"><i class="ti ti-sun" aria-hidden="true"></i></button>
-                <button class="icon-btn" id="soundToggle" data-tooltip="Typewriter Sounds" aria-label="Toggle Typewriter Sound Effects"><i class="ti ti-volume" aria-hidden="true"></i></button>
-                <button class="icon-btn" id="zenToggle" data-tooltip="Zen Focus Mode" aria-label="Toggle Fullscreen Zen Focus Mode"><i class="ti ti-maximize" aria-hidden="true"></i></button>
+                <button class="icon-btn" id="themeToggle" data-tooltip="Toggle Theme" aria-label="Toggle Light and Dark Theme" aria-pressed="false"><i class="ti ti-sun" aria-hidden="true"></i></button>
+                <button class="icon-btn" id="soundToggle" data-tooltip="Typewriter Sounds" aria-label="Toggle Typewriter Sound Effects" aria-pressed="true"><i class="ti ti-volume" aria-hidden="true"></i></button>
+                <button class="icon-btn" id="zenToggle" data-tooltip="Zen Focus Mode" aria-label="Toggle Fullscreen Zen Focus Mode" aria-pressed="false"><i class="ti ti-maximize" aria-hidden="true"></i></button>
                 <button class="icon-btn" id="settingsToggle" data-tooltip="Settings" aria-label="Open Application Settings"><i class="ti ti-settings" aria-hidden="true"></i></button>
                 <button class="icon-btn mobile-more-btn" id="mobileMoreBtn" data-tooltip="More Actions" aria-label="Open Quick Actions Menu"><i class="ti ti-dots" aria-hidden="true"></i></button>
             </div>
@@ -3691,7 +3803,7 @@
                         <button type="button" class="format-tool-btn" data-format="task" title="Task Checkbox (- [ ])" aria-label="Task Checkbox"><i class="ti ti-checkbox"></i></button>
                         <div class="format-tool-separator" role="separator"></div>
                         <button type="button" class="format-tool-btn" data-format="codeblock" title="Code Block (```)" aria-label="Code Block"><i class="ti ti-braces"></i></button>
-                        <button type="button" class="format-tool-btn" data-format="link" title="Insert Link (Ctrl+K)" aria-label="Insert Link"><i class="ti ti-link"></i></button>
+                        <button type="button" class="format-tool-btn" data-format="link" title="Insert Link (Ctrl+Shift+K)" aria-label="Insert Link"><i class="ti ti-link"></i></button>
                         <button type="button" class="format-tool-btn" data-format="hr" title="Horizontal Divider (---)" aria-label="Horizontal Divider"><i class="ti ti-separator-horizontal"></i></button>
                     </div>
                     <div class="pane-header-actions">
@@ -3770,6 +3882,12 @@
                                 </div>
                             </div>
                         </div>
+                        <button type="button" class="pane-action-btn" id="editorCopyBtn" title="Copy Markdown or selection" aria-label="Copy Editor Markdown">
+                            <i class="ti ti-copy" aria-hidden="true"></i> <span>Copy</span>
+                        </button>
+                        <button type="button" class="studio-header-btn" id="editorExpandBtn" title="Expand Writing Mode" aria-label="Toggle Writing Mode">
+                            <i class="ti ti-arrows-maximize" aria-hidden="true"></i>
+                        </button>
                     </div>
                 </div>
                 <!-- AI Agent Paste Detection Banner -->
@@ -3802,14 +3920,28 @@
             <section class="pane preview-pane" id="previewPane">
                 <div class="pane-header">
                     <div class="studio-breadcrumb">
-                        <span class="breadcrumb-parent">Studio</span>
-                        <i class="ti ti-chevron-right breadcrumb-sep" aria-hidden="true"></i>
                         <span class="breadcrumb-active">Preview</span>
                         <span class="breadcrumb-badge">Live</span>
                     </div>
                     <div class="pane-header-actions preview-header-actions">
-                        <button type="button" class="studio-header-btn" id="previewCopyHtmlBtn" title="Copy Rendered HTML" aria-label="Copy Rendered HTML"><i class="ti ti-code"></i></button>
-                        <button type="button" class="studio-header-btn" id="previewExpandBtn" title="Toggle Preview Pane Width" aria-label="Toggle Preview Pane Width"><i class="ti ti-arrows-maximize"></i></button>
+                        <div class="pane-dropdown" id="previewCopyDropdown">
+                            <button type="button" class="pane-action-btn" id="previewCopyBtn" title="Copy Formatted Preview" aria-label="Copy Preview Content" aria-haspopup="true" aria-expanded="false">
+                                <i class="ti ti-copy" aria-hidden="true"></i> <span>Copy</span> <i class="ti ti-chevron-down" style="font-size: 0.68rem; opacity: 0.7; margin-left: 1px;"></i>
+                            </button>
+                            <div class="pane-dropdown-menu" id="previewCopyMenu" role="menu" style="width: 195px; right: 0;">
+                                <div class="dropdown-section-title" role="presentation">Preview Clipboard</div>
+                                <button type="button" class="pane-dropdown-item" id="previewCopyRichTextOption" role="menuitem" tabindex="-1">
+                                    <i class="ti ti-typography" aria-hidden="true"></i> <span>Copy Rich Text</span>
+                                </button>
+                                <button type="button" class="pane-dropdown-item" id="previewCopyHtmlOption" role="menuitem" tabindex="-1">
+                                    <i class="ti ti-code" aria-hidden="true"></i> <span>Copy HTML Source</span>
+                                </button>
+                                <button type="button" class="pane-dropdown-item" id="previewCopyPlainOption" role="menuitem" tabindex="-1">
+                                    <i class="ti ti-file-text" aria-hidden="true"></i> <span>Copy Plain Text</span>
+                                </button>
+                            </div>
+                        </div>
+                        <button type="button" class="studio-header-btn" id="previewExpandBtn" title="Expand Reading Mode" aria-label="Toggle Reading Mode"><i class="ti ti-arrows-maximize" aria-hidden="true"></i></button>
                     </div>
                 </div>
 
@@ -3817,10 +3949,10 @@
                     <!-- Rendered HTML -->
                 </div>
 
-                <!-- Bottom Studio Feedback Bar (NotebookLM Style) -->
+                <!-- Bottom Studio Feedback Bar -->
                 <div class="studio-feedback-bar" id="studioFeedbackBar">
-                    <button type="button" class="studio-feedback-btn" id="feedbackGoodBtn" aria-label="Good content"><i class="ti ti-thumb-up"></i> <span>Good content</span></button>
-                    <button type="button" class="studio-feedback-btn" id="feedbackBadBtn" aria-label="Bad content"><i class="ti ti-thumb-down"></i> <span>Bad content</span></button>
+                    <button type="button" class="studio-feedback-btn" id="feedbackGoodBtn" aria-label="Good content"><i class="ti ti-thumb-up" aria-hidden="true"></i> <span>Good content</span></button>
+                    <button type="button" class="studio-feedback-btn" id="feedbackBadBtn" aria-label="Bad content"><i class="ti ti-thumb-down" aria-hidden="true"></i> <span>Bad content</span></button>
                 </div>
             </section>
         </div>
@@ -3877,7 +4009,7 @@
                 <span class="footer-disclaimer">ZenWrite AI can be inaccurate; please double-check critical outputs.</span>
             </div>
             <div class="footer-right">
-                <span id="saveStatus"><i class="ti ti-cloud-check"></i> Saved locally</span>
+                <span id="saveStatus" role="status" aria-live="polite"><i class="ti ti-cloud-check"></i> Saved locally</span>
             </div>
         </footer>
 
@@ -3948,11 +4080,12 @@
         <!-- Tab 1: AI Drafting View -->
         <div class="ai-drawer-body" id="aiDraftingView">
             <div class="gemini-capsule-box" style="flex-shrink: 0;">
-                <label class="form-label" for="aiPrompt" style="margin-bottom: 2px;">Ask a question or create something...</label>
-                <textarea class="ai-prompt-area" id="aiPrompt" placeholder="Ask a question or draft something with Gemini..." style="height: 70px; border: none; padding: 0; background: transparent;"></textarea>
+                <textarea class="ai-prompt-area" id="aiPrompt" aria-label="Ask a question or draft with Gemini" placeholder="Ask a question or draft something with Gemini... (Ctrl+Enter)" style="height: 76px; border: none; padding: 0; background: transparent;"></textarea>
                 <div class="gemini-capsule-footer">
-                    <span class="capsule-source-chip"><i class="ti ti-file-text"></i> 1 source</span>
-                    <button type="button" class="gemini-capsule-send-btn" id="aiDraftBtn" title="Generate Draft" aria-label="Generate Draft">
+                    <button type="button" class="capsule-source-chip active" id="draftContextToggle" aria-pressed="true" title="Include the active document as context for drafting">
+                        <i class="ti ti-file-check" aria-hidden="true"></i> <span>Using doc</span>
+                    </button>
+                    <button type="button" class="gemini-capsule-send-btn" id="aiDraftBtn" title="Generate Draft (Ctrl+Enter)" aria-label="Generate Draft">
                         <i class="ti ti-arrow-right"></i>
                     </button>
                 </div>
@@ -3960,7 +4093,7 @@
             
             <div class="form-group" style="flex: 1 1 0; min-height: 120px; display: flex; flex-direction: column; overflow: hidden;">
                 <label class="form-label" style="flex-shrink: 0;">Generated Response</label>
-                <div class="ai-output-box" id="aiOutputBox" style="flex: 1 1 0; min-height: 0; overflow-y: auto;">
+                <div class="ai-output-box" id="aiOutputBox" aria-live="polite" style="flex: 1 1 0; min-height: 0; overflow-y: auto;">
                     <!-- Collapsible Gemini Thoughts Accordion -->
                     <div class="gemini-thoughts-card" id="aiThoughtsCard" style="display: none;">
                         <button type="button" class="gemini-thoughts-header" id="aiThoughtsToggle" aria-expanded="false">
@@ -3968,7 +4101,9 @@
                         </button>
                         <div class="gemini-thoughts-body" id="aiThoughtsBody" style="display: none;"></div>
                     </div>
-                    <div class="ai-output-placeholder">Generated text will appear here. You can insert it directly into your editor.</div>
+                    <div id="aiOutputContent">
+                        <div class="ai-output-placeholder">Generated text will appear here. You can insert it directly into your editor.</div>
+                    </div>
                 </div>
             </div>
             <button class="btn btn-secondary" id="aiInsertBtn" style="width: 100%; display: none; flex-shrink: 0; margin-top: auto;">
@@ -4071,20 +4206,17 @@
                     </div>
                     <div id="apiKeyStatusMsg" style="margin-top: 6px; font-size: 0.8rem; display: none;" role="status" aria-live="polite"></div>
                     <small style="color: var(--text-secondary); margin-top: 4px; display: block;">
-                        Saved locally in browser storage. Get free keys from <a href="https://aistudio.google.com/app/apikey" target="_blank" style="color: var(--accent-color); font-weight: 600; text-decoration: underline;">Google AI Studio</a>.
+                        Saved locally in browser storage. Get free keys from <a href="https://aistudio.google.com/app/apikey" target="_blank" rel="noopener noreferrer" style="color: var(--accent-color); font-weight: 600; text-decoration: underline;">Google AI Studio</a>.
                     </small>
                 </div>
                 <div class="form-group">
                     <label class="form-label" for="modelSelect">AI Model</label>
                     <select class="form-select" id="modelSelect" aria-label="Select AI Model">
-                        <option value="auto" selected>⚡ Smart Auto-Failover (Cycles all models to maximize free quota)</option>
+                        <option value="auto" selected>⚡ Smart Auto-Failover (Cycles active Gemini models)</option>
                         <option value="gemini-3.5-flash-lite">Gemini 3.5 Flash Lite (Latest Fast Model / High Quota)</option>
-                        <option value="gemini-2.5-flash">Gemini 2.5 Flash (Balanced / 15 RPM)</option>
+                        <option value="gemini-2.5-flash">Gemini 2.5 Flash (Balanced)</option>
                         <option value="gemini-2.5-flash-lite">Gemini 2.5 Flash Lite (High Speed)</option>
-                        <option value="gemini-1.5-flash">Gemini 1.5 Flash (High Stability / 15 RPM)</option>
-                        <option value="gemini-2.0-flash">Gemini 2.0 Flash</option>
-                        <option value="gemini-1.5-flash-8b">Gemini 1.5 Flash 8B</option>
-                        <option value="gemini-1.5-pro">Gemini 1.5 Pro (Deep Reasoning)</option>
+                        <option value="gemini-3.8-flash">Gemini 3.8 Flash (Advanced Reasoning)</option>
                         <option value="custom">Custom Model ID...</option>
                     </select>
                 </div>
@@ -4134,6 +4266,27 @@
         </div>
     </div>
 
+    <!-- Export Document Modal -->
+    <div class="modal-overlay" id="exportModal" role="dialog" aria-modal="true" aria-labelledby="exportModalTitle">
+        <div class="modal" style="max-width: 420px;">
+            <div class="modal-header">
+                <h3 class="modal-title" id="exportModalTitle"><i class="ti ti-file-download" style="color: var(--accent-color)" aria-hidden="true"></i> Export Document</h3>
+                <button class="modal-close-btn" id="closeExportModal" aria-label="Close Export Dialog"><i class="ti ti-x" aria-hidden="true"></i></button>
+            </div>
+            <div class="modal-body" style="gap: 10px;">
+                <p style="font-size: 0.85rem; color: var(--text-secondary); margin: 0 0 4px;">Choose a format to export your active document:</p>
+                <button type="button" class="btn btn-secondary export-format-btn" data-export-format="md" style="justify-content: flex-start; width: 100%;"><i class="ti ti-markdown" aria-hidden="true"></i> Markdown (.md)</button>
+                <button type="button" class="btn btn-secondary export-format-btn" data-export-format="txt" style="justify-content: flex-start; width: 100%;"><i class="ti ti-file-text" aria-hidden="true"></i> Plain Text (.txt)</button>
+                <button type="button" class="btn btn-secondary export-format-btn" data-export-format="html" style="justify-content: flex-start; width: 100%;"><i class="ti ti-code" aria-hidden="true"></i> HTML Document (.html)</button>
+                <button type="button" class="btn btn-secondary export-format-btn" data-export-format="pdf" style="justify-content: flex-start; width: 100%;"><i class="ti ti-printer" aria-hidden="true"></i> PDF / Print (.pdf)</button>
+                <button type="button" class="btn btn-secondary export-format-btn" data-export-format="doc" style="justify-content: flex-start; width: 100%;"><i class="ti ti-file-type-doc" aria-hidden="true"></i> Word Document (.doc)</button>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" id="cancelExportBtn">Cancel</button>
+            </div>
+        </div>
+    </div>
+
     <!-- Custom Context Menu -->
     <div class="custom-context-menu" id="customContextMenu" role="menu" aria-label="Context AI Actions" tabindex="-1">
         <div class="context-header" id="contextSelectionInfo" role="presentation">Target: None</div>
@@ -4178,10 +4331,11 @@
         let activeDocId = null;
         let theme = 'light';
         let soundEnabled = true;
+        let viewMode = 'split'; // 'editor' | 'split' | 'preview'
         let previewEnabled = true;
         let isZenMode = false;
         let apiKey = '';
-        let aiModel = 'gemini-3.6-flash';
+        let aiModel = 'auto';
         
         let debounceTimer;
 
@@ -4206,6 +4360,13 @@
         const themeToggle = document.getElementById('themeToggle');
         const soundToggle = document.getElementById('soundToggle');
         const splitToggle = document.getElementById('splitToggle');
+        const viewModeSwitcher = document.getElementById('viewModeSwitcher');
+        const viewModeEditorBtn = document.getElementById('viewModeEditorBtn');
+        const viewModeSplitBtn = document.getElementById('viewModeSplitBtn');
+        const viewModePreviewBtn = document.getElementById('viewModePreviewBtn');
+        const editorCopyBtn = document.getElementById('editorCopyBtn');
+        const editorExpandBtn = document.getElementById('editorExpandBtn');
+        const editorPane = document.getElementById('editorPane');
         const paneResizer = document.getElementById('paneResizer');
         const editorContainer = document.querySelector('.editor-container');
         let editorSplitRatio = 0.5;
@@ -4248,7 +4409,96 @@
         const aiPrompt = document.getElementById('aiPrompt');
         const aiDraftBtn = document.getElementById('aiDraftBtn');
         const aiOutputBox = document.getElementById('aiOutputBox');
+        const aiOutputContent = document.getElementById('aiOutputContent');
+        const aiThoughtsCard = document.getElementById('aiThoughtsCard');
+        const aiThoughtsToggle = document.getElementById('aiThoughtsToggle');
+        const aiThoughtsBody = document.getElementById('aiThoughtsBody');
+        const draftContextToggle = document.getElementById('draftContextToggle');
         const aiInsertBtn = document.getElementById('aiInsertBtn');
+        let includeDraftDocContext = true;
+
+        if (draftContextToggle) {
+            draftContextToggle.onclick = () => {
+                includeDraftDocContext = !includeDraftDocContext;
+                draftContextToggle.classList.toggle('active', includeDraftDocContext);
+                draftContextToggle.setAttribute('aria-pressed', String(includeDraftDocContext));
+                const icon = draftContextToggle.querySelector('i');
+                const label = draftContextToggle.querySelector('span');
+                if (icon) icon.className = includeDraftDocContext ? 'ti ti-file-check' : 'ti ti-file-off';
+                if (label) label.textContent = includeDraftDocContext ? 'Using doc' : 'No doc context';
+            };
+        }
+
+        // Accessible Modal Manager (Focus Trap + Focus Restoration)
+        let activeModalEl = null;
+        let lastFocusedBeforeModal = null;
+
+        function getModalFocusableElements(modalEl) {
+            if (!modalEl) return [];
+            return Array.from(modalEl.querySelectorAll(
+                'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+            )).filter(el => el.offsetParent !== null);
+        }
+
+        function openModal(modalEl, initialFocusEl = null) {
+            if (!modalEl) return;
+            if (!activeModalEl) {
+                lastFocusedBeforeModal = document.activeElement;
+            }
+            activeModalEl = modalEl;
+            modalEl.style.display = 'flex';
+            const focusTarget = initialFocusEl || getModalFocusableElements(modalEl)[0];
+            if (focusTarget && typeof focusTarget.focus === 'function') {
+                setTimeout(() => focusTarget.focus(), 10);
+            }
+        }
+
+        function closeModal(modalEl) {
+            if (!modalEl) return;
+            modalEl.style.display = 'none';
+            if (activeModalEl === modalEl) {
+                activeModalEl = null;
+                if (lastFocusedBeforeModal && typeof lastFocusedBeforeModal.focus === 'function') {
+                    lastFocusedBeforeModal.focus();
+                }
+                lastFocusedBeforeModal = null;
+            }
+        }
+
+        document.addEventListener('keydown', (e) => {
+            if (e.key !== 'Tab' || !activeModalEl || activeModalEl.style.display === 'none') return;
+            const focusables = getModalFocusableElements(activeModalEl);
+            if (focusables.length === 0) return;
+            const first = focusables[0];
+            const last = focusables[focusables.length - 1];
+            if (e.shiftKey) {
+                if (document.activeElement === first || !activeModalEl.contains(document.activeElement)) {
+                    e.preventDefault();
+                    last.focus();
+                }
+            } else if (document.activeElement === last || !activeModalEl.contains(document.activeElement)) {
+                e.preventDefault();
+                first.focus();
+            }
+        });
+
+        const exportModal = document.getElementById('exportModal');
+        const closeExportModal = document.getElementById('closeExportModal');
+        const cancelExportBtn = document.getElementById('cancelExportBtn');
+        if (closeExportModal) closeExportModal.onclick = () => closeModal(exportModal);
+        if (cancelExportBtn) cancelExportBtn.onclick = () => closeModal(exportModal);
+        if (exportModal) {
+            exportModal.addEventListener('click', (e) => {
+                if (e.target === exportModal) closeModal(exportModal);
+            });
+            exportModal.querySelectorAll('[data-export-format]').forEach(btn => {
+                btn.onclick = () => {
+                    const fmt = btn.getAttribute('data-export-format');
+                    closeModal(exportModal);
+                    if (fmt) exportDoc(fmt);
+                };
+            });
+        }
 
         const settingsModal = document.getElementById('settingsModal');
         const closeSettingsModal = document.getElementById('closeSettingsModal');
@@ -4404,15 +4654,43 @@
             updateUndoRedoButtons();
         }
 
+        function sanitizeUrl(rawUrl) {
+            if (!rawUrl || typeof rawUrl !== 'string') return '#';
+            const trimmed = rawUrl.trim();
+            if (/^(https?:|mailto:|#)/i.test(trimmed)) {
+                return trimmed.replace(/"/g, '&quot;');
+            }
+            return '#';
+        }
+
         // --- Custom Markdown Parser ---
         function parseMarkdown(md) {
             if (!md) return '';
-            
-            // Protect HTML special chars
+            const codeTokens = [];
+
+            // Protect HTML special chars (including quotes to prevent attribute breakout)
             let html = md
                 .replace(/&/g, '&amp;')
                 .replace(/</g, '&lt;')
-                .replace(/>/g, '&gt;');
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;');
+
+            // Stash fenced code blocks BEFORE emphasis/list regexes so code stays untouched
+            html = html.replace(/```([\s\S]*?)```/g, (match, code) => {
+                const lines = code.trim().split('\n');
+                let cleanCode = code;
+                if (lines.length > 0 && !lines[0].includes(' ') && lines[0].length < 15) {
+                    cleanCode = lines.slice(1).join('\n');
+                }
+                const idx = codeTokens.push(`<pre><code>${cleanCode}</code></pre>`) - 1;
+                return `\u0000CODEBLOCK_${idx}\u0000`;
+            });
+
+            // Stash inline code BEFORE emphasis regexes (preserves snake_case vars in code)
+            html = html.replace(/`([^`]+)`/g, (match, code) => {
+                const idx = codeTokens.push(`<code>${code}</code>`) - 1;
+                return `\u0000CODEBLOCK_${idx}\u0000`;
+            });
 
             // Headers
             html = html.replace(/^#### (.*?)$/gm, '<h4>$1</h4>');
@@ -4426,56 +4704,46 @@
             // Blockquotes
             html = html.replace(/^&gt;\s?(.*?)$/gm, '<blockquote>$1</blockquote>');
 
-            // Code blocks: match ```language ... ```
-            html = html.replace(/```([\s\S]*?)```/g, (match, code) => {
-                // Remove first line if it contains syntax tags
-                const lines = code.trim().split('\n');
-                let cleanCode = code;
-                if (lines.length > 0 && !lines[0].includes(' ') && lines[0].length < 15) {
-                    cleanCode = lines.slice(1).join('\n');
-                }
-                return `<pre><code>${cleanCode}</code></pre>`;
-            });
-
-            // Inline Code
-            html = html.replace(/`([^`]+)`/g, '<code>$1</code>');
-
             // Checkbox Lists
             html = html.replace(/^\s*-\s?\[ \] (.*?)$/gm, '<p><input type="checkbox" disabled> $1</p>');
             html = html.replace(/^\s*-\s?\[[xX]\] (.*?)$/gm, '<p><input type="checkbox" checked disabled> $1</p>');
 
             // Bullet lists
             html = html.replace(/^\s*[\-\*]\s(.*?)$/gm, '<ul><li>$1</li></ul>');
-            // Merge consecutive ul lists
             html = html.replace(/<\/ul>\s*<ul>/g, '');
 
             // Numbered lists
             html = html.replace(/^\s*\d+\.\s(.*?)$/gm, '<ol><li>$1</li></ol>');
-            // Merge consecutive ol lists
             html = html.replace(/<\/ol>\s*<ol>/g, '');
 
-            // Bold
+            // Bold & Strikethrough
             html = html.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
-            html = html.replace(/__([^_]+)__/g, '<strong>$1</strong>');
+            html = html.replace(/__([^_\n]+)__/g, '<strong>$1</strong>');
+            html = html.replace(/~~([^~\n]+)~~/g, '<del>$1</del>');
 
-            // Italic
+            // Italic (word-boundary safe for snake_case identifiers)
             html = html.replace(/\*([^*]+)\*/g, '<em>$1</em>');
-            html = html.replace(/_([^_]+)_/g, '<em>$1</em>');
+            html = html.replace(/(^|\s)_([^_\n]+)_(?=\s|[.,!?;:]|$)/g, '$1<em>$2</em>');
 
-            // Links [text](url)
-            html = html.replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<a href="$2" target="_blank">$1</a>');
+            // Links [text](url) with protocol allowlist & noopener
+            html = html.replace(/\[([^\]]+)\]\(([^)]+)\)/g, (match, label, url) => {
+                const safeUrl = sanitizeUrl(url);
+                return `<a href="${safeUrl}" target="_blank" rel="noopener noreferrer">${label}</a>`;
+            });
 
             // Add paragraphs to double newlines (not within HTML blocks)
             const blocks = html.split(/\n{2,}/);
             html = blocks.map(block => {
                 block = block.trim();
                 if (!block) return '';
-                // If it starts with standard tags, don't wrap it in a p
-                if (block.startsWith('<h') || block.startsWith('<pre') || block.startsWith('<ul') || block.startsWith('<ol') || block.startsWith('<blockquote') || block.startsWith('<hr') || block.startsWith('<p>')) {
+                if (block.startsWith('<h') || block.startsWith('<pre') || block.startsWith('<ul') || block.startsWith('<ol') || block.startsWith('<blockquote') || block.startsWith('<hr') || block.startsWith('<p>') || block.startsWith('\u0000CODEBLOCK_')) {
                     return block;
                 }
                 return `<p>${block.replace(/\n/g, '<br>')}</p>`;
             }).join('');
+
+            // Restore stashed code blocks untouched
+            html = html.replace(/\u0000CODEBLOCK_(\d+)\u0000/g, (_, i) => codeTokens[Number(i)]);
 
             return html;
         }
@@ -4547,16 +4815,32 @@
         function deleteDocument(id, event) {
             event.stopPropagation();
             if (documents.length <= 1) {
-                alert("You need to keep at least one document.");
+                if (typeof showUndoToast === 'function') {
+                    showUndoToast('You need to keep at least one document.');
+                }
                 return;
             }
-            if (confirm("Are you sure you want to delete this document?")) {
-                documents = documents.filter(d => d.id !== id);
-                saveToLocalStorage();
-                renderDocList();
-                if (activeDocId === id) {
-                    setActiveDocument(documents[0].id);
-                }
+            const removedIndex = documents.findIndex(d => d.id === id);
+            if (removedIndex === -1) return;
+            const removedDoc = documents[removedIndex];
+            const prevActiveId = activeDocId;
+
+            documents = documents.filter(d => d.id !== id);
+            saveToLocalStorage();
+            renderDocList();
+            if (activeDocId === id) {
+                setActiveDocument(documents[0].id);
+            }
+
+            if (typeof showUndoToast === 'function') {
+                showUndoToast(`Deleted "${removedDoc.title}"`, {
+                    onUndo: () => {
+                        documents.splice(removedIndex, 0, removedDoc);
+                        saveToLocalStorage();
+                        renderDocList();
+                        setActiveDocument(prevActiveId);
+                    }
+                });
             }
         }
 
@@ -4571,16 +4855,28 @@
         }
 
         function saveToLocalStorage() {
-            localStorage.setItem('zw_documents', JSON.stringify(documents));
-            localStorage.setItem('zw_settings', JSON.stringify({
-                theme,
-                soundEnabled,
-                previewEnabled,
-                apiKey,
-                aiModel
-            }));
-            
-            saveStatus.innerHTML = '<i class="ti ti-cloud-check"></i> Saved locally';
+            try {
+                localStorage.setItem('zw_documents', JSON.stringify(documents));
+                localStorage.setItem('zw_settings', JSON.stringify({
+                    theme,
+                    soundEnabled,
+                    previewEnabled,
+                    viewMode,
+                    apiKey,
+                    aiModel
+                }));
+                if (saveStatus) {
+                    saveStatus.innerHTML = '<i class="ti ti-cloud-check"></i> Saved locally';
+                }
+            } catch (err) {
+                console.error('[ZenWrite Storage] Failed to save locally:', err);
+                if (saveStatus) {
+                    saveStatus.innerHTML = '<i class="ti ti-alert-triangle"></i> Storage full';
+                }
+                if (typeof showUndoToast === 'function') {
+                    showUndoToast('Browser storage full — please export a backup.');
+                }
+            }
         }
 
         function loadFromLocalStorage() {
@@ -4588,18 +4884,27 @@
             const savedSettings = localStorage.getItem('zw_settings');
 
             if (savedSettings) {
-                const settings = JSON.parse(savedSettings);
-                theme = settings.theme || 'light';
-                soundEnabled = settings.soundEnabled !== false;
-                previewEnabled = settings.previewEnabled !== false;
-                apiKey = settings.apiKey || '';
-                if (apiKey === 'AQ.Ab8RN6Jl_5ww3Z02h-ca0lrlGsMtscLodyaqXJM1_HJDe7J5kA') {
-                    apiKey = '';
-                }
-                aiModel = settings.aiModel || 'auto';
-                // Auto-migrate deprecated model names to auto
-                if (aiModel.includes('2.0') || aiModel.includes('1.5') || aiModel === 'gemini-pro') {
-                    aiModel = 'auto';
+                try {
+                    const settings = JSON.parse(savedSettings);
+                    theme = settings.theme || 'light';
+                    soundEnabled = settings.soundEnabled !== false;
+                    if (settings.viewMode && ['editor', 'split', 'preview'].includes(settings.viewMode)) {
+                        viewMode = settings.viewMode;
+                    } else {
+                        viewMode = settings.previewEnabled === false ? 'editor' : 'split';
+                    }
+                    previewEnabled = viewMode !== 'editor';
+                    apiKey = settings.apiKey || '';
+                    if (apiKey === 'AQ.Ab8RN6Jl_5ww3Z02h-ca0lrlGsMtscLodyaqXJM1_HJDe7J5kA') {
+                        apiKey = '';
+                    }
+                    aiModel = settings.aiModel || 'auto';
+                    // Auto-migrate deprecated model names to auto
+                    if (aiModel.includes('2.0') || aiModel.includes('1.5') || aiModel === 'gemini-pro') {
+                        aiModel = 'auto';
+                    }
+                } catch (err) {
+                    console.warn('[ZenWrite Storage] Failed to parse settings, using defaults:', err);
                 }
             }
             
@@ -4621,7 +4926,12 @@
             }
 
             if (savedDocs) {
-                documents = JSON.parse(savedDocs);
+                try {
+                    const parsedDocs = JSON.parse(savedDocs);
+                    if (Array.isArray(parsedDocs)) documents = parsedDocs;
+                } catch (err) {
+                    console.warn('[ZenWrite Storage] Failed to parse saved documents, starting fresh:', err);
+                }
             }
 
             // Sync settings from browser extension if installed
@@ -4717,9 +5027,11 @@ Your 1-Click AI Transformation Canvas for everyday writing, drafts, and prompt e
             if (theme === 'dark') {
                 themeIcon.className = 'ti ti-moon';
                 themeToggle.classList.add('active');
+                themeToggle.setAttribute('aria-pressed', 'true');
             } else {
                 themeIcon.className = 'ti ti-sun';
                 themeToggle.classList.remove('active');
+                themeToggle.setAttribute('aria-pressed', 'false');
             }
 
             // Sound Icon
@@ -4727,31 +5039,83 @@ Your 1-Click AI Transformation Canvas for everyday writing, drafts, and prompt e
             if (soundEnabled) {
                 soundIcon.className = 'ti ti-volume';
                 soundToggle.classList.add('active');
+                soundToggle.setAttribute('aria-pressed', 'true');
             } else {
                 soundIcon.className = 'ti ti-volume-3';
                 soundToggle.classList.remove('active');
+                soundToggle.setAttribute('aria-pressed', 'false');
             }
 
-            // Split View State
+            // Desktop 3-Mode Workspace Layout (Write | Split | Read)
             const isDesktop = window.innerWidth > 768;
-            if (isDesktop && previewEnabled) {
-                previewPane.style.display = 'flex';
-                if (editorContainer) editorContainer.classList.add('has-split-preview');
-                if (paneResizer) paneResizer.style.display = 'flex';
-                if (typeof applyEditorSplitRatio === 'function') {
-                    applyEditorSplitRatio(editorSplitRatio, false);
+            if (editorContainer) {
+                editorContainer.classList.remove('has-split-preview', 'view-mode-editor', 'view-mode-split', 'view-mode-preview');
+            }
+            if (isDesktop) {
+                if (viewMode === 'editor') {
+                    if (editorContainer) {
+                        editorContainer.style.removeProperty('--editor-pane-width');
+                        editorContainer.classList.add('view-mode-editor');
+                    }
+                    if (editorPane) editorPane.style.display = 'flex';
+                    if (previewPane) previewPane.style.display = 'none';
+                    if (paneResizer) paneResizer.style.display = 'none';
+                } else if (viewMode === 'preview') {
+                    if (editorContainer) {
+                        editorContainer.style.removeProperty('--editor-pane-width');
+                        editorContainer.classList.add('view-mode-preview');
+                    }
+                    if (editorPane) editorPane.style.display = 'none';
+                    if (previewPane) previewPane.style.display = 'flex';
+                    if (paneResizer) paneResizer.style.display = 'none';
+                } else {
+                    if (editorPane) editorPane.style.display = 'flex';
+                    if (previewPane) previewPane.style.display = 'flex';
+                    if (editorContainer) editorContainer.classList.add('has-split-preview', 'view-mode-split');
+                    if (paneResizer) paneResizer.style.display = 'flex';
+                    if (typeof applyEditorSplitRatio === 'function') {
+                        applyEditorSplitRatio(editorSplitRatio, false);
+                    }
                 }
             } else {
-                if (editorContainer) editorContainer.classList.remove('has-split-preview');
                 if (paneResizer) paneResizer.style.display = 'none';
-                if (isDesktop) {
-                    previewPane.style.display = 'none';
-                } else {
-                    previewPane.style.display = '';
-                }
+                if (editorPane) editorPane.style.display = '';
+                if (previewPane) previewPane.style.display = '';
+            }
+
+            if (viewModeSwitcher) {
+                viewModeSwitcher.querySelectorAll('[data-view-mode]').forEach(btn => {
+                    const isActive = btn.getAttribute('data-view-mode') === viewMode;
+                    btn.classList.toggle('active', isActive);
+                    btn.setAttribute('aria-selected', String(isActive));
+                });
+            }
+            if (editorExpandBtn) {
+                const isExpanded = viewMode === 'editor';
+                editorExpandBtn.classList.toggle('active', isExpanded);
+                editorExpandBtn.title = isExpanded ? 'Restore Split View' : 'Expand Writing Mode';
+                editorExpandBtn.setAttribute('aria-label', isExpanded ? 'Restore Split View' : 'Expand Writing Mode');
+                const icon = editorExpandBtn.querySelector('i');
+                if (icon) icon.className = isExpanded ? 'ti ti-arrows-minimize' : 'ti ti-arrows-maximize';
+            }
+            const previewExpEl = document.getElementById('previewExpandBtn');
+            if (previewExpEl) {
+                const isExpanded = viewMode === 'preview';
+                previewExpEl.classList.toggle('active', isExpanded);
+                previewExpEl.title = isExpanded ? 'Restore Split View' : 'Expand Reading Mode';
+                previewExpEl.setAttribute('aria-label', isExpanded ? 'Restore Split View' : 'Expand Reading Mode');
+                const icon = previewExpEl.querySelector('i');
+                if (icon) icon.className = isExpanded ? 'ti ti-arrows-minimize' : 'ti ti-arrows-maximize';
             }
             if (splitToggle) {
                 splitToggle.classList.toggle('active', previewEnabled);
+                splitToggle.setAttribute('aria-pressed', String(previewEnabled));
+            }
+            if (zenToggle) {
+                zenToggle.setAttribute('aria-pressed', String(isZenMode));
+            }
+            if (aiDrawerToggle && aiDrawer) {
+                aiDrawerToggle.setAttribute('aria-pressed', String(!aiDrawer.classList.contains('hidden')));
             }
 
             apiKeyInput.value = apiKey;
@@ -4768,14 +5132,36 @@ Your 1-Click AI Transformation Canvas for everyday writing, drafts, and prompt e
         }
 
         // --- Render Textarea and Stats ---
+        let renderRafId = null;
+        let lastRenderedLineCount = 0;
+        let contentSenseDebounceTimer = null;
+
+        function scheduleRenderEditor() {
+            if (renderRafId) return;
+            renderRafId = requestAnimationFrame(() => {
+                renderRafId = null;
+                renderEditor();
+            });
+        }
+
+        function scheduleContentSense() {
+            if (typeof updateContentSenseUI !== 'function') return;
+            clearTimeout(contentSenseDebounceTimer);
+            contentSenseDebounceTimer = setTimeout(() => {
+                updateContentSenseUI();
+            }, 180);
+        }
+
         function renderEditor() {
             const content = editorTextarea.value;
-            previewContent.innerHTML = parseMarkdown(content);
+            const previewVisible = window.innerWidth <= 768 || (viewMode !== 'editor' && previewPane && previewPane.style.display !== 'none');
+            if (previewVisible && previewContent) {
+                previewContent.innerHTML = parseMarkdown(content);
+            }
 
             // Update stats
             const chars = content.length;
             const words = content.trim() === '' ? 0 : content.trim().split(/\s+/).length;
-            const paragraphs = content.trim() === '' ? 0 : content.split(/\n{2,}/).length;
             const readingTime = Math.ceil(words / 200);
 
             if (selectedText && selectedText.trim()) {
@@ -4792,15 +5178,18 @@ Your 1-Click AI Transformation Canvas for everyday writing, drafts, and prompt e
                 mobileWordBadge.textContent = `${words} ${words === 1 ? 'word' : 'words'}`;
             }
 
-            // Line numbers mapping
-            const lines = content.split('\n');
-            lineNumbers.innerHTML = lines.map((_, i) => i + 1).join('<br>');
+            // Line numbers mapping (rebuild only when line count actually changes)
+            const newLineCount = content === '' ? 1 : content.split('\n').length;
+            if (newLineCount !== lastRenderedLineCount) {
+                lastRenderedLineCount = newLineCount;
+                const nums = new Array(newLineCount);
+                for (let i = 0; i < newLineCount; i++) nums[i] = i + 1;
+                lineNumbers.innerHTML = nums.join('<br>');
+            }
             lineNumbers.scrollTop = editorTextarea.scrollTop;
 
-            // Real-time Content Awareness Sensing
-            if (typeof updateContentSenseUI === 'function') {
-                updateContentSenseUI();
-            }
+            // Debounced Content Awareness Sensing
+            scheduleContentSense();
         }
 
         // Trigger autosave debounced
@@ -4828,6 +5217,9 @@ Your 1-Click AI Transformation Canvas for everyday writing, drafts, and prompt e
             if (!soundEnabled) return;
             try {
                 initAudio();
+                if (audioCtx.state === 'suspended') {
+                    audioCtx.resume();
+                }
                 
                 // Key down click synthesizer (Oscillator + Filter + Gain)
                 const osc = audioCtx.createOscillator();
@@ -4841,6 +5233,9 @@ Your 1-Click AI Transformation Canvas for everyday writing, drafts, and prompt e
                 osc.connect(oscGain);
                 oscGain.connect(audioCtx.destination);
                 
+                osc.onended = () => {
+                    try { osc.disconnect(); oscGain.disconnect(); } catch (_) {}
+                };
                 osc.start();
                 oscGain.gain.setValueAtTime(0.08, audioCtx.currentTime);
                 oscGain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.04);
@@ -4867,7 +5262,10 @@ Your 1-Click AI Transformation Canvas for everyday writing, drafts, and prompt e
                 noiseNode.connect(filter);
                 filter.connect(noiseGain);
                 noiseGain.connect(audioCtx.destination);
-                
+
+                noiseNode.onended = () => {
+                    try { noiseNode.disconnect(); filter.disconnect(); noiseGain.disconnect(); } catch (_) {}
+                };
                 noiseNode.start();
                 noiseGain.gain.setValueAtTime(0.05, audioCtx.currentTime);
                 noiseGain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.015);
@@ -5011,6 +5409,7 @@ Your 1-Click AI Transformation Canvas for everyday writing, drafts, and prompt e
 
         // --- Static Contextually Anchored AI Selection Logic ---
         function checkSelection(e) {
+            if (e && e.button === 2) return; // Never wipe active selection on right-click mouseup
             const start = editorTextarea.selectionStart;
             const end = editorTextarea.selectionEnd;
             const text = editorTextarea.value.substring(start, end).trim();
@@ -5042,6 +5441,11 @@ Your 1-Click AI Transformation Canvas for everyday writing, drafts, and prompt e
             }
 
             updateContentSenseUI();
+        }
+
+        function hideSelectionPillOnly() {
+            const pill = document.getElementById('mobileSelectionPill');
+            if (pill) pill.classList.remove('active');
         }
 
         function hideSelectionUI() {
@@ -5103,15 +5507,30 @@ Your 1-Click AI Transformation Canvas for everyday writing, drafts, and prompt e
 
         // Global Smart Key Ring, Cooldown Tracker & Dynamic Live Model Discovery
         const keyCooldowns = new Map(); // key -> timestamp (ms) when cooldown expires
-        let discoveredActiveModels = [
-            'gemini-2.0-flash',
-            'gemini-1.5-flash',
-            'gemini-2.0-flash-lite',
-            'gemini-1.5-flash-8b',
+        const ACTIVE_GEMINI_MODELS = [
+            'gemini-3.5-flash-lite',
             'gemini-2.5-flash',
             'gemini-2.5-flash-lite',
-            'gemini-1.5-pro'
+            'gemini-3.8-flash'
         ];
+        let discoveredActiveModels = [...ACTIVE_GEMINI_MODELS];
+
+        function isDeprecatedGeminiModel(name) {
+            return /(?:gemini-1\.|gemini-2\.0|gemini-pro$)/i.test(name);
+        }
+
+        function setAiThoughtsText(thoughtText) {
+            if (!aiThoughtsCard || !aiThoughtsBody || !aiThoughtsToggle) return;
+            if (thoughtText && thoughtText.trim()) {
+                aiThoughtsBody.textContent = thoughtText.trim();
+                aiThoughtsCard.style.display = 'block';
+            } else {
+                aiThoughtsBody.textContent = '';
+                aiThoughtsBody.style.display = 'none';
+                aiThoughtsToggle.setAttribute('aria-expanded', 'false');
+                aiThoughtsCard.style.display = 'none';
+            }
+        }
 
         function getAvailableApiKeys() {
             let raw = (apiKeyInput && apiKeyInput.value) ? apiKeyInput.value : apiKey;
@@ -5128,17 +5547,19 @@ Your 1-Click AI Transformation Canvas for everyday writing, drafts, and prompt e
         async function fetchLiveGeminiModels(key) {
             if (!key) return discoveredActiveModels;
             try {
-                const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${key}`);
+                const resp = await fetch('https://generativelanguage.googleapis.com/v1beta/models', {
+                    headers: { 'x-goog-api-key': key }
+                });
                 if (resp.ok) {
                     const data = await resp.json();
                     if (data.models && Array.isArray(data.models)) {
                         const valid = data.models
                             .filter(m => m.supportedGenerationMethods && m.supportedGenerationMethods.includes('generateContent'))
                             .map(m => m.name.replace(/^models\//, ''))
-                            .filter(name => !name.includes('embedding') && !name.includes('aqa') && !name.includes('imagen') && !name.includes('tts'));
+                            .filter(name => !name.includes('embedding') && !name.includes('aqa') && !name.includes('imagen') && !name.includes('tts') && !isDeprecatedGeminiModel(name));
                         
                         if (valid.length > 0) {
-                            discoveredActiveModels = [...new Set([...discoveredActiveModels, ...valid])];
+                            discoveredActiveModels = [...new Set([...ACTIVE_GEMINI_MODELS, ...valid])];
                             return discoveredActiveModels;
                         }
                     }
@@ -5153,10 +5574,14 @@ Your 1-Click AI Transformation Canvas for everyday writing, drafts, and prompt e
         async function runGeminiAI(promptInstruction, textContent, fullText = '') {
             const keys = getAvailableApiKeys();
             if (keys.length === 0) {
-                alert("⚠️ Please add your Gemini API Key in Settings to use the AI Writing Assistant.\n\nGet free keys from: https://aistudio.google.com/app/apikey");
+                if (typeof showUndoToast === 'function') {
+                    showUndoToast('Please add your Gemini API Key in Settings to use AI.');
+                }
+                if (typeof announceA11y === 'function') {
+                    announceA11y('Gemini API key missing. Opening settings.');
+                }
                 if (settingsModal) {
-                    settingsModal.style.display = 'flex';
-                    if (apiKeyInput) apiKeyInput.focus();
+                    openModal(settingsModal, apiKeyInput);
                 }
                 return null;
             }
@@ -5184,35 +5609,38 @@ Requirements:
                 prompt = `You are a writing assistant. ${promptInstruction}\n\nTarget Text:\n"""\n${textContent}\n"""`;
             }
 
-            // Production Google Gemini models in priority order
-            const defaultModelPriority = [
-                'gemini-3.5-flash-lite',
-                'gemini-2.5-flash',
-                'gemini-2.5-flash-lite',
-                'gemini-1.5-flash',
-                'gemini-2.0-flash',
-                'gemini-1.5-flash-8b',
-                'gemini-1.5-pro'
-            ];
+            const defaultModelPriority = [...ACTIVE_GEMINI_MODELS];
+            const filteredDiscovered = discoveredActiveModels.filter(m => !isDeprecatedGeminiModel(m));
 
             let modelsToTry = [];
             if (aiModel === 'custom' && customModelInput.value.trim()) {
-                modelsToTry = [customModelInput.value.trim(), ...discoveredActiveModels, ...defaultModelPriority];
-            } else if (aiModel && aiModel !== 'auto') {
-                modelsToTry = [aiModel, ...discoveredActiveModels, ...defaultModelPriority];
+                modelsToTry = [customModelInput.value.trim(), ...defaultModelPriority, ...filteredDiscovered];
+            } else if (aiModel && aiModel !== 'auto' && !isDeprecatedGeminiModel(aiModel)) {
+                modelsToTry = [aiModel, ...defaultModelPriority, ...filteredDiscovered];
             } else {
-                modelsToTry = [...discoveredActiveModels, ...defaultModelPriority];
+                modelsToTry = [...defaultModelPriority, ...filteredDiscovered];
             }
             modelsToTry = [...new Set(modelsToTry)];
 
             let lastError = null;
+            const now = Date.now();
 
-            // Iterate through keys, models, and api versions with fast failover
+            // Clear expired cooldowns so a transient rate limit never locks out a key forever
+            for (const [k, expiresAt] of keyCooldowns.entries()) {
+                if (expiresAt <= now) keyCooldowns.delete(k);
+            }
+
+            // Iterate through keys, models, and api versions with fast cooldown-aware failover
             for (let kIdx = 0; kIdx < keys.length; kIdx++) {
                 const currentKey = keys[kIdx];
+                if ((keyCooldowns.get(currentKey) || 0) > Date.now()) {
+                    continue;
+                }
+
                 for (const model of modelsToTry) {
+                    let keyRateLimited = false;
                     for (const apiVer of ['v1beta', 'v1']) {
-                        const endpoint = `https://generativelanguage.googleapis.com/${apiVer}/models/${model}:generateContent?key=${currentKey}`;
+                        const endpoint = `https://generativelanguage.googleapis.com/${apiVer}/models/${model}:generateContent`;
                         
                         const controller = new AbortController();
                         const timeoutId = setTimeout(() => controller.abort(), 12000); // 12s timeout
@@ -5220,7 +5648,10 @@ Requirements:
                         try {
                             const response = await fetch(endpoint, {
                                 method: 'POST',
-                                headers: { 'Content-Type': 'application/json' },
+                                headers: {
+                                    'Content-Type': 'application/json',
+                                    'x-goog-api-key': currentKey
+                                },
                                 body: JSON.stringify({
                                     contents: [{ parts: [{ text: prompt }] }],
                                     generationConfig: {
@@ -5242,9 +5673,11 @@ Requirements:
                                 }
 
                                 if (response.status === 429 || errMsg.toLowerCase().includes('quota') || errMsg.toLowerCase().includes('rate')) {
-                                    console.warn(`[ZenWrite AI] Key #${kIdx + 1} (${model}) quota limit reached. Trying next model/key...`);
+                                    console.warn(`[ZenWrite AI] Key #${kIdx + 1} (${model}) quota limit reached. Cooling down key for 60s...`);
                                     lastError = new Error(`Key #${kIdx + 1} (${model}) quota limit reached: ${errMsg}`);
-                                    continue; // Try other model families on this key, then proceed to next key
+                                    keyCooldowns.set(currentKey, Date.now() + 60000);
+                                    keyRateLimited = true;
+                                    break; // Immediately advance to next key
                                 }
 
                                 lastError = new Error(`Key #${kIdx + 1} (${model}): ${errMsg}`);
@@ -5252,9 +5685,19 @@ Requirements:
                             }
 
                             const data = await response.json();
-                            const responseText = data.candidates?.[0]?.content?.parts?.[0]?.text;
-                            if (!responseText) throw new Error("Empty response from AI model.");
+                            const parts = data.candidates?.[0]?.content?.parts || [];
+                            const thoughtsText = parts
+                                .filter(p => p.thought && typeof p.text === 'string')
+                                .map(p => p.text)
+                                .join('\n');
+                            const responseText = parts
+                                .filter(p => !p.thought && typeof p.text === 'string')
+                                .map(p => p.text)
+                                .join('');
 
+                            if (!responseText.trim()) throw new Error("Empty response from AI model.");
+
+                            setAiThoughtsText(thoughtsText);
                             return responseText.trim();
                         } catch (err) {
                             clearTimeout(timeoutId);
@@ -5266,11 +5709,17 @@ Requirements:
                             }
                         }
                     }
+                    if (keyRateLimited) break;
                 }
             }
 
             const finalErrMsg = lastError ? lastError.message : 'All configured keys and models were unreachable or quota-exhausted.';
-            alert(`⚠️ Google Gemini Notice:\n\n${finalErrMsg}\n\n💡 Tip: You can generate fresh, free API keys at https://aistudio.google.com/app/apikey`);
+            if (typeof showUndoToast === 'function') {
+                showUndoToast(`Gemini error: ${finalErrMsg.slice(0, 90)}`);
+            }
+            if (typeof announceA11y === 'function') {
+                announceA11y(`Gemini request failed: ${finalErrMsg}`);
+            }
 
             return null;
         }
@@ -5279,9 +5728,11 @@ Requirements:
         function showAIExplanation(text, explanation) {
             aiPrompt.parentElement.style.display = 'none';
             aiDraftBtn.style.display = 'none';
-            document.querySelector('.ai-drawer-title').innerHTML = '<i class="ti ti-info-circle"></i> AI Explainer';
+            const titleEl = document.getElementById('aiDrawerTitle');
+            if (titleEl) titleEl.innerHTML = '<i class="ti ti-info-circle"></i> AI Explainer';
             
-            aiOutputBox.innerHTML = `
+            const targetEl = aiOutputContent || aiOutputBox;
+            targetEl.innerHTML = `
                 <div style="font-size: 0.8rem; color: var(--text-secondary); margin-bottom: 8px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em;">Selected Text:</div>
                 <div style="background: rgba(0,0,0,0.15); border-left: 3px solid var(--accent-color); padding: 8px 12px; margin-bottom: 16px; font-style: italic; font-size: 0.85rem; border-radius: 4px; word-break: break-word;">"${escapeHtml(text)}"</div>
                 <div style="font-size: 0.8rem; color: var(--text-secondary); margin-bottom: 8px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em;">Explanation:</div>
@@ -5293,6 +5744,7 @@ Requirements:
             
             aiDrawer.classList.remove('hidden');
             if (typeof setAiDrawerTab === 'function') setAiDrawerTab('assist');
+            if (typeof updateUIState === 'function') updateUIState();
             
             document.getElementById('aiExplainerBackBtn').onclick = () => {
                 resetAIDrawerToDrafting();
@@ -5300,10 +5752,13 @@ Requirements:
         }
 
         function resetAIDrawerToDrafting() {
-            aiPrompt.parentElement.style.display = 'block';
-            aiDraftBtn.style.display = 'block';
-            document.querySelector('.ai-drawer-title').innerHTML = '<i class="ti ti-sparkles"></i> AI Drafting';
-            aiOutputBox.innerHTML = '<div class="ai-output-placeholder">Generated text will appear here. You can insert it directly into your editor.</div>';
+            aiPrompt.parentElement.style.display = '';
+            aiDraftBtn.style.display = '';
+            const titleEl = document.getElementById('aiDrawerTitle');
+            if (titleEl) titleEl.innerHTML = '<i class="ti ti-sparkles"></i> AI Assistant';
+            setAiThoughtsText('');
+            const targetEl = aiOutputContent || aiOutputBox;
+            targetEl.innerHTML = '<div class="ai-output-placeholder">Generated text will appear here. You can insert it directly into your editor.</div>';
             document.getElementById('aiInsertBtn').style.display = 'none';
         }
 
@@ -5336,11 +5791,16 @@ Requirements:
             const val = editorTextarea.value;
             const idx = val.indexOf(original);
             if (idx !== -1) {
-                editorTextarea.value = val.substring(0, idx) + suggestion + val.substring(idx + original.length);
-                renderEditor();
-                triggerAutosave();
-            } else {
-                alert("Could not find the exact text in the editor. It might have been modified.");
+                const prev = {
+                    content: val,
+                    start: editorTextarea.selectionStart,
+                    end: editorTextarea.selectionEnd
+                };
+                const updated = val.substring(0, idx) + suggestion + val.substring(idx + original.length);
+                commitEditorMutation(updated, idx + suggestion.length, idx + suggestion.length);
+                if (typeof showUndoToast === 'function') showUndoToast('Correction applied', prev);
+            } else if (typeof showUndoToast === 'function') {
+                showUndoToast('Could not find the exact text in the editor.');
             }
         }
 
@@ -5621,12 +6081,38 @@ Do not wrap the JSON output in markdown formatting (do not include \`\`\`json or
             updateUIState();
         };
 
-        // Split Toggle
-        splitToggle.onclick = () => {
-            previewEnabled = !previewEnabled;
-            saveToLocalStorage();
+        // Workspace 3-Mode Switcher ('editor' | 'split' | 'preview')
+        function setViewMode(mode, persist = true) {
+            if (!['editor', 'split', 'preview'].includes(mode)) return;
+            viewMode = mode;
+            previewEnabled = mode !== 'editor';
+            if (persist) saveToLocalStorage();
             updateUIState();
-        };
+            if (mode !== 'editor') {
+                renderEditor();
+            }
+        }
+
+        if (splitToggle) {
+            splitToggle.onclick = () => {
+                setViewMode(viewMode === 'split' ? 'editor' : 'split');
+            };
+        }
+
+        if (viewModeSwitcher) {
+            viewModeSwitcher.querySelectorAll('[data-view-mode]').forEach(btn => {
+                btn.onclick = () => {
+                    const targetMode = btn.getAttribute('data-view-mode');
+                    if (targetMode) setViewMode(targetMode);
+                };
+            });
+        }
+
+        if (editorExpandBtn) {
+            editorExpandBtn.onclick = () => {
+                setViewMode(viewMode === 'editor' ? 'split' : 'editor');
+            };
+        }
 
         // --- Central Draggable Splitter (Option A: Curtain Slider) ---
         function applyEditorSplitRatio(ratio, saveToStorage = false) {
@@ -5649,7 +6135,7 @@ Do not wrap the JSON output in markdown formatting (do not include \`\`\`json or
         if (paneResizer) {
             paneResizer.onpointerdown = (e) => {
                 if (e.button !== 0) return; // Only primary mouse button or touch
-                if (!previewEnabled || window.innerWidth <= 768) return;
+                if (viewMode !== 'split' || window.innerWidth <= 768) return;
 
                 isResizingPanes = true;
                 paneResizer.setPointerCapture(e.pointerId);
@@ -5688,14 +6174,14 @@ Do not wrap the JSON output in markdown formatting (do not include \`\`\`json or
 
             // Double-click to reset back to balanced 50/50 split
             paneResizer.ondblclick = () => {
-                if (!previewEnabled || window.innerWidth <= 768) return;
+                if (viewMode !== 'split' || window.innerWidth <= 768) return;
                 applyEditorSplitRatio(0.5, true);
                 if (navigator.vibrate) navigator.vibrate(15);
             };
 
             // Keyboard navigation for accessibility
             paneResizer.onkeydown = (e) => {
-                if (!previewEnabled || window.innerWidth <= 768) return;
+                if (viewMode !== 'split' || window.innerWidth <= 768) return;
                 if (e.key === 'ArrowLeft') {
                     applyEditorSplitRatio(editorSplitRatio - 0.02, true);
                     e.preventDefault();
@@ -5717,6 +6203,8 @@ Do not wrap the JSON output in markdown formatting (do not include \`\`\`json or
             } else {
                 document.body.classList.remove('zen-active');
             }
+            if (typeof updateUIState === 'function') updateUIState();
+            if (typeof updateSidebarEdgeTabState === 'function') updateSidebarEdgeTabState();
         }
         zenToggle.onclick = toggleZen;
         exitZenBtn.onclick = toggleZen;
@@ -5736,7 +6224,7 @@ Do not wrap the JSON output in markdown formatting (do not include \`\`\`json or
                 customModelGroup.style.display = 'flex';
                 customModelInput.value = aiModel;
             }
-            settingsModal.style.display = 'flex';
+            openModal(settingsModal, apiKeyInput);
         };
 
         modelSelect.onchange = () => {
@@ -5747,8 +6235,8 @@ Do not wrap the JSON output in markdown formatting (do not include \`\`\`json or
             }
         };
 
-        closeSettingsModal.onclick = () => settingsModal.style.display = 'none';
-        cancelSettingsBtn.onclick = () => settingsModal.style.display = 'none';
+        closeSettingsModal.onclick = () => closeModal(settingsModal);
+        cancelSettingsBtn.onclick = () => closeModal(settingsModal);
 
         // Show/Hide API Key Toggle
         const toggleApiKeyVisBtn = document.getElementById('toggleApiKeyVisBtn');
@@ -5770,7 +6258,7 @@ Do not wrap the JSON output in markdown formatting (do not include \`\`\`json or
             const rawKey = apiKeyInput.value.replace(/^["']|["']$/g, '').trim();
             apiKey = rawKey;
             if (modelSelect.value === 'custom') {
-                aiModel = customModelInput.value.trim() || 'gemini-1.5-flash';
+                aiModel = customModelInput.value.trim() || 'auto';
             } else {
                 aiModel = modelSelect.value;
             }
@@ -5802,8 +6290,9 @@ Do not wrap the JSON output in markdown formatting (do not include \`\`\`json or
                 let lastErr = '';
 
                 try {
-                    // 1. Query Google's live models catalog for this key
-                    const modelsResp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${k}`, {
+                    // 1. Query Google's live models catalog for this key (header auth avoids URL leaks)
+                    const modelsResp = await fetch('https://generativelanguage.googleapis.com/v1beta/models', {
+                        headers: { 'x-goog-api-key': k },
                         signal: controller.signal
                     });
 
@@ -5813,10 +6302,10 @@ Do not wrap the JSON output in markdown formatting (do not include \`\`\`json or
                             const valid = mData.models
                                 .filter(m => m.supportedGenerationMethods && m.supportedGenerationMethods.includes('generateContent'))
                                 .map(m => m.name.replace(/^models\//, ''))
-                                .filter(name => !name.includes('embedding') && !name.includes('aqa') && !name.includes('imagen') && !name.includes('tts'));
+                                .filter(name => !name.includes('embedding') && !name.includes('aqa') && !name.includes('imagen') && !name.includes('tts') && !isDeprecatedGeminiModel(name));
 
                             if (valid.length > 0) {
-                                discoveredActiveModels = [...new Set([...valid, ...discoveredActiveModels])];
+                                discoveredActiveModels = [...new Set([...ACTIVE_GEMINI_MODELS, ...valid])];
                                 clearTimeout(timeoutId);
                                 return { ok: true, model: valid[0] };
                             }
@@ -5830,13 +6319,16 @@ Do not wrap the JSON output in markdown formatting (do not include \`\`\`json or
                 }
 
                 // 2. Fallback ping across priority models
-                const testModels = ['gemini-3.5-flash-lite', 'gemini-2.5-flash', 'gemini-1.5-flash', 'gemini-2.0-flash'];
+                const testModels = [...ACTIVE_GEMINI_MODELS];
                 for (const testModel of testModels) {
                     for (const apiVer of ['v1beta', 'v1']) {
                         try {
-                            const testResp = await fetch(`https://generativelanguage.googleapis.com/${apiVer}/models/${testModel}:generateContent?key=${k}`, {
+                            const testResp = await fetch(`https://generativelanguage.googleapis.com/${apiVer}/models/${testModel}:generateContent`, {
                                 method: 'POST',
-                                headers: { 'Content-Type': 'application/json' },
+                                headers: {
+                                    'Content-Type': 'application/json',
+                                    'x-goog-api-key': k
+                                },
                                 body: JSON.stringify({
                                     contents: [{ parts: [{ text: "ping" }] }],
                                     generationConfig: { maxOutputTokens: 1 }
@@ -5870,19 +6362,19 @@ Do not wrap the JSON output in markdown formatting (do not include \`\`\`json or
                         statusEl.style.color = '#10B981';
                         statusEl.innerHTML = `<i class="ti ti-circle-check"></i> ${successCount} of ${keys.length} key(s) verified & connected to Google!`;
                         setTimeout(() => {
-                            settingsModal.style.display = 'none';
+                            closeModal(settingsModal);
                             if (statusEl) statusEl.style.display = 'none';
                         }, 1000);
                     } else {
                         const firstErr = (results[0]?.status === 'fulfilled' && results[0]?.value?.error) ? results[0].value.error : 'Connection failed';
                         statusEl.style.color = '#EF4444';
-                        statusEl.innerHTML = `<i class="ti ti-alert-circle"></i> Verification Notice: ${firstErr}`;
+                        statusEl.innerHTML = `<i class="ti ti-alert-circle"></i> Verification Notice: ${escapeHtml(firstErr)}`;
                     }
                 }
             } catch (err) {
                 if (statusEl) {
                     statusEl.style.color = '#EF4444';
-                    statusEl.innerHTML = `<i class="ti ti-alert-circle"></i> Error: ${err.message}`;
+                    statusEl.innerHTML = `<i class="ti ti-alert-circle"></i> Error: ${escapeHtml(err.message || String(err))}`;
                 }
             } finally {
                 saveSettingsBtn.disabled = false;
@@ -5922,10 +6414,83 @@ Do not wrap the JSON output in markdown formatting (do not include \`\`\`json or
             };
         }
 
+        // Preserve text highlights on right-click in BOTH Editor and Preview panes
+        let savedEditorRightClickRange = null;
+        let savedPreviewRightClickRange = null;
+        let contextMenuHighlightIndex = -1;
+
+        function setContextMenuHighlight(index) {
+            const items = Array.from(customContextMenu.querySelectorAll('.context-item:not([aria-disabled="true"])'));
+            items.forEach(it => it.classList.remove('focused'));
+            if (index >= 0 && items.length > 0) {
+                contextMenuHighlightIndex = index % items.length;
+                items[contextMenuHighlightIndex].classList.add('focused');
+            } else {
+                contextMenuHighlightIndex = -1;
+            }
+        }
+
+        editorTextarea.addEventListener('mousedown', (e) => {
+            if (e.button === 2 && editorTextarea.selectionStart !== editorTextarea.selectionEnd) {
+                savedEditorRightClickRange = {
+                    start: editorTextarea.selectionStart,
+                    end: editorTextarea.selectionEnd
+                };
+                e.preventDefault(); // Prevent browser from collapsing textarea selection on right-click
+            } else if (e.button !== 2) {
+                savedEditorRightClickRange = null;
+            }
+        });
+
+        if (previewContent) {
+            previewContent.addEventListener('mousedown', (e) => {
+                if (e.button === 2) {
+                    const sel = window.getSelection();
+                    if (sel && sel.rangeCount > 0 && !sel.isCollapsed && previewContent.contains(sel.anchorNode)) {
+                        savedPreviewRightClickRange = sel.getRangeAt(0).cloneRange();
+                        e.preventDefault(); // Prevent Chromium from clearing preview highlight on right-click
+                    } else {
+                        savedPreviewRightClickRange = null;
+                    }
+                } else {
+                    savedPreviewRightClickRange = null;
+                }
+            });
+
+            previewContent.addEventListener('contextmenu', () => {
+                if (savedPreviewRightClickRange) {
+                    const rangeToRestore = savedPreviewRightClickRange;
+                    const sel = window.getSelection();
+                    if (sel) {
+                        sel.removeAllRanges();
+                        sel.addRange(rangeToRestore);
+                    }
+                    setTimeout(() => {
+                        const s = window.getSelection();
+                        if (s && s.isCollapsed) {
+                            s.removeAllRanges();
+                            s.addRange(rangeToRestore);
+                        }
+                        savedPreviewRightClickRange = null;
+                    }, 0);
+                }
+            });
+        }
+
+        // Prevent interacting with custom context menu from stealing textarea focus / erasing highlight
+        customContextMenu.addEventListener('mousedown', (e) => {
+            e.preventDefault();
+        });
+
         // Custom Right Click Event on Editor Textarea
         editorTextarea.addEventListener('contextmenu', (e) => {
             e.preventDefault();
             
+            if (savedEditorRightClickRange && editorTextarea.selectionStart === editorTextarea.selectionEnd) {
+                editorTextarea.setSelectionRange(savedEditorRightClickRange.start, savedEditorRightClickRange.end);
+            }
+            savedEditorRightClickRange = null;
+
             const start = editorTextarea.selectionStart;
             const end = editorTextarea.selectionEnd;
             let text = editorTextarea.value.substring(start, end).trim();
@@ -5973,19 +6538,16 @@ Do not wrap the JSON output in markdown formatting (do not include \`\`\`json or
                 customContextMenu.style.top = `${y}px`;
                 customContextMenu.style.visibility = 'visible';
                 
-                hideSelectionUI(); // hide selection popover button
-                
-                // Focus first item for instant keyboard accessibility
-                const firstItem = customContextMenu.querySelector('.context-item');
-                if (firstItem) firstItem.focus();
+                hideSelectionPillOnly();
+                setContextMenuHighlight(-1); // Keep focus on editorTextarea so highlight remains visibly painted
             } else {
                 customContextMenu.style.display = 'none';
             }
         });
 
-        // Hide context menu on left clicks outside of it
+        // Hide context menu on clicks outside of it (keep selection intact on right-click)
         document.addEventListener('mousedown', (e) => {
-            if (!customContextMenu.contains(e.target)) {
+            if (!customContextMenu.contains(e.target) && e.button !== 2) {
                 customContextMenu.style.display = 'none';
             }
         });
@@ -6044,10 +6606,14 @@ Do not wrap the JSON output in markdown formatting (do not include \`\`\`json or
                     customContextMenu.style.display = 'none';
                     aiPrompt.parentElement.style.display = 'none';
                     aiDraftBtn.style.display = 'none';
-                    document.querySelector('.ai-drawer-title').innerHTML = '<i class="ti ti-info-circle"></i> AI Explainer';
-                    aiOutputBox.innerHTML = '<div class="loading-pulse"><div class="pulse-dot"></div><div class="pulse-dot"></div><div class="pulse-dot"></div></div><p style="text-align: center; color: var(--text-secondary); margin-top: 8px;">Consulting Gemini AI...</p>';
+                    const titleEl = document.getElementById('aiDrawerTitle');
+                    if (titleEl) titleEl.innerHTML = '<i class="ti ti-info-circle"></i> AI Explainer';
+                    setAiThoughtsText('');
+                    const targetEl = aiOutputContent || aiOutputBox;
+                    targetEl.innerHTML = '<div class="loading-pulse"><div class="pulse-dot"></div><div class="pulse-dot"></div><div class="pulse-dot"></div></div><p style="text-align: center; color: var(--text-secondary); margin-top: 8px;">Consulting Gemini AI...</p>';
                     aiDrawer.classList.remove('hidden');
                     if (typeof setAiDrawerTab === 'function') setAiDrawerTab('assist');
+                    if (typeof updateUIState === 'function') updateUIState();
                     
                     const explanationPrompt = "Explain the following text or concept in a concise, informative manner. Focus on definitions, background context, and clear explanations. Keep it under 150 words.";
                     const response = await runGeminiAI(explanationPrompt, selectedText);
@@ -6061,36 +6627,26 @@ Do not wrap the JSON output in markdown formatting (do not include \`\`\`json or
 
                 // Show loading modal/overlay
                 diffContent.innerHTML = '<div class="loading-pulse"><div class="pulse-dot"></div><div class="pulse-dot"></div><div class="pulse-dot"></div></div><p style="text-align: center; color: var(--text-secondary); margin-top: 8px;">Consulting Gemini AI...</p>';
-                diffModalOverlay.style.display = 'flex';
+                openModal(diffModalOverlay, rejectDiffBtn);
 
                 const response = await runGeminiAI(promptInstruction, selectedText, editorTextarea.value);
                 if (response) {
                     proposedText = response;
                     diffContent.innerHTML = renderDiff(selectedText, proposedText);
                 } else {
-                    diffModalOverlay.style.display = 'none';
+                    closeModal(diffModalOverlay);
                 }
             };
         });
 
-        // Context Custom Prompt Dialog handler
-        contextCustomBtn.onclick = async (e) => {
+        // Context Custom Prompt Dialog handler -> non-blocking anchored custom input
+        contextCustomBtn.onclick = (e) => {
             e.stopPropagation();
             customContextMenu.style.display = 'none';
-            
-            const instruction = prompt("Enter your custom AI instruction (e.g. 'translate to French', 'make it sound sarcastic'):");
-            if (!instruction || !instruction.trim()) return;
-
-            diffContent.innerHTML = '<div class="loading-pulse"><div class="pulse-dot"></div><div class="pulse-dot"></div><div class="pulse-dot"></div></div><p style="text-align: center; color: var(--text-secondary); margin-top: 8px;">Consulting Gemini AI...</p>';
-            diffModalOverlay.style.display = 'flex';
-
-            const promptInstruction = `Modify the text based on this specific instruction: "${instruction}". Return ONLY the modified text with markdown intact. Do not add conversational explanations.`;
-            const response = await runGeminiAI(promptInstruction, selectedText, editorTextarea.value);
-            if (response) {
-                proposedText = response;
-                diffContent.innerHTML = renderDiff(selectedText, proposedText);
-            } else {
-                diffModalOverlay.style.display = 'none';
+            if (typeof toggleEditorAiMenu === 'function') {
+                toggleEditorAiMenu(true);
+                const customInput = document.getElementById('anchoredCustomInput');
+                if (customInput) setTimeout(() => customInput.focus(), 50);
             }
         };
 
@@ -6108,7 +6664,8 @@ Do not wrap the JSON output in markdown formatting (do not include \`\`\`json or
             if (!sidebarEdgeTab) return;
             const isHidden = sidebar && sidebar.classList.contains('hidden');
             const isZen = document.body.classList.contains('zen-active');
-            if (isHidden && !isZen) {
+            // Header already displays the permanent Documents button; show edge handle only in Zen Mode
+            if (isHidden && isZen) {
                 sidebarEdgeTab.style.transform = 'translateY(-50%) translateX(0)';
                 sidebarEdgeTab.style.opacity = '1';
                 sidebarEdgeTab.style.pointerEvents = 'auto';
@@ -6441,9 +6998,13 @@ Do not wrap the JSON output in markdown formatting (do not include \`\`\`json or
         function showUndoToast(message, restoreData) {
             const toast = document.getElementById('undoToast');
             const toastText = document.getElementById('undoToastText');
+            const undoBtnEl = document.getElementById('undoToastBtn');
             if (!toast) return;
-            undoDeleteBuffer = restoreData;
+            undoDeleteBuffer = restoreData || null;
             if (toastText) toastText.textContent = message;
+            if (undoBtnEl) {
+                undoBtnEl.style.display = restoreData ? 'inline-flex' : 'none';
+            }
             toast.classList.add('show');
             if (navigator.vibrate) navigator.vibrate([15, 30, 15]);
             clearTimeout(undoToastTimer);
@@ -6457,19 +7018,20 @@ Do not wrap the JSON output in markdown formatting (do not include \`\`\`json or
         if (undoToastBtn) {
             undoToastBtn.onclick = () => {
                 if (undoDeleteBuffer) {
-                    editorTextarea.value = undoDeleteBuffer.content;
-                    editorTextarea.focus();
-                    if (undoDeleteBuffer.start !== undefined && undoDeleteBuffer.end !== undefined) {
-                        editorTextarea.setSelectionRange(undoDeleteBuffer.start, undoDeleteBuffer.end);
+                    if (typeof undoDeleteBuffer.onUndo === 'function') {
+                        undoDeleteBuffer.onUndo();
+                    } else if (undoDeleteBuffer.content !== undefined) {
+                        const start = undoDeleteBuffer.start !== undefined ? undoDeleteBuffer.start : 0;
+                        const end = undoDeleteBuffer.end !== undefined ? undoDeleteBuffer.end : start;
+                        commitEditorMutation(undoDeleteBuffer.content, start, end);
+                        editorTextarea.focus();
+                        checkSelection();
                     }
-                    renderEditor();
-                    triggerAutosave();
-                    checkSelection();
                     const toast = document.getElementById('undoToast');
                     if (toast) toast.classList.remove('show');
                     undoDeleteBuffer = null;
                     if (navigator.vibrate) navigator.vibrate(20);
-                    if (typeof announceA11y === 'function') announceA11y("Action undone. Text restored.");
+                    if (typeof announceA11y === 'function') announceA11y("Action undone. Restored.");
                 }
             };
         }
@@ -6749,13 +7311,10 @@ Do not wrap the JSON output in markdown formatting (do not include \`\`\`json or
         // Editor inputs & scroll synchronization
         editorTextarea.oninput = (e) => {
             historyRecordState(false);
-            renderEditor();
+            scheduleRenderEditor();
             triggerAutosave();
         };
 
-        editorTextarea.onscroll = () => {
-            lineNumbers.scrollTop = editorTextarea.scrollTop;
-        };
         editorTextarea.addEventListener('scroll', () => {
             lineNumbers.scrollTop = editorTextarea.scrollTop;
         }, { passive: true });
@@ -6787,8 +7346,9 @@ Do not wrap the JSON output in markdown formatting (do not include \`\`\`json or
                     applyMarkdownFormat('italic');
                     return;
                 }
-                if (e.key === 'k' || e.key === 'K') {
+                if (e.shiftKey && (e.key === 'k' || e.key === 'K')) {
                     e.preventDefault();
+                    e.stopPropagation();
                     applyMarkdownFormat('link');
                     return;
                 }
@@ -7118,10 +7678,12 @@ Do not wrap the JSON output in markdown formatting (do not include \`\`\`json or
             const currentState = editorAiDropdown.classList.contains('open');
             const shouldOpen = forceState !== undefined ? forceState : !currentState;
 
-            if (headerCopyDropdown) {
-                headerCopyDropdown.classList.remove('open');
-                if (headerCopyMenu) headerCopyMenu.classList.remove('show');
-            }
+            const pDropdown = document.getElementById('previewCopyDropdown');
+            const pMenu = document.getElementById('previewCopyMenu');
+            const pBtn = document.getElementById('previewCopyBtn');
+            if (pDropdown) pDropdown.classList.remove('open');
+            if (pMenu) pMenu.classList.remove('show');
+            if (pBtn) pBtn.setAttribute('aria-expanded', 'false');
 
             if (shouldOpen) {
                 editorAiDropdown.classList.add('open');
@@ -7238,7 +7800,9 @@ Do not wrap the JSON output in markdown formatting (do not include \`\`\`json or
 
             const targetText = selectedText || editorTextarea.value.trim();
             if (!targetText) {
-                alert("Please type or select some text before using AI Actions.");
+                if (typeof showUndoToast === 'function') {
+                    showUndoToast('Type or select some text first to use AI Actions.');
+                }
                 return;
             }
 
@@ -7296,10 +7860,14 @@ Do not wrap the JSON output in markdown formatting (do not include \`\`\`json or
                 // Show explanation inside dedicated AI drawer
                 aiPrompt.parentElement.style.display = 'none';
                 aiDraftBtn.style.display = 'none';
-                document.querySelector('.ai-drawer-title').innerHTML = '<i class="ti ti-info-circle"></i> AI Explainer';
-                aiOutputBox.innerHTML = '<div class="loading-pulse"><div class="pulse-dot"></div><div class="pulse-dot"></div><div class="pulse-dot"></div></div><p style="text-align: center; color: var(--text-secondary); margin-top: 8px;">Consulting Gemini AI...</p>';
+                const titleEl = document.getElementById('aiDrawerTitle');
+                if (titleEl) titleEl.innerHTML = '<i class="ti ti-info-circle"></i> AI Explainer';
+                setAiThoughtsText('');
+                const targetEl = aiOutputContent || aiOutputBox;
+                targetEl.innerHTML = '<div class="loading-pulse"><div class="pulse-dot"></div><div class="pulse-dot"></div><div class="pulse-dot"></div></div><p style="text-align: center; color: var(--text-secondary); margin-top: 8px;">Consulting Gemini AI...</p>';
                 aiDrawer.classList.remove('hidden');
                 if (typeof setAiDrawerTab === 'function') setAiDrawerTab('assist');
+                if (typeof updateUIState === 'function') updateUIState();
                 if (typeof updateBackdropState === 'function') updateBackdropState();
 
                 const explanationPrompt = "Explain the following text or concept in a concise, informative manner. Focus on definitions, background context, and clear explanations. Keep it under 150 words.";
@@ -7319,14 +7887,14 @@ Do not wrap the JSON output in markdown formatting (do not include \`\`\`json or
                 <div class="skeleton-card" style="flex: 1;"><div class="skeleton-line short"></div><div class="skeleton-line full"></div><div class="skeleton-line medium"></div></div>
             </div>
             <p style="text-align: center; color: var(--text-secondary); margin-top: 8px;" role="status" aria-live="polite">Consulting Gemini AI...</p>`;
-            diffModalOverlay.style.display = 'flex';
+            openModal(diffModalOverlay, rejectDiffBtn);
 
             const response = await runGeminiAI(promptInstruction, targetText, editorTextarea.value);
             if (response) {
                 proposedText = response;
                 diffContent.innerHTML = renderDiff(targetText, proposedText);
             } else {
-                diffModalOverlay.style.display = 'none';
+                closeModal(diffModalOverlay);
             }
         }
 
@@ -7369,82 +7937,146 @@ Do not wrap the JSON output in markdown formatting (do not include \`\`\`json or
         const copyDiffBtn = document.getElementById('copyDiffBtn');
         copyDiffBtn.onclick = async () => {
             if (!proposedText) return;
-            try {
-                await navigator.clipboard.writeText(proposedText);
+            const ok = await copyTextToClipboard(proposedText);
+            if (ok) {
                 const originalHtml = copyDiffBtn.innerHTML;
                 copyDiffBtn.innerHTML = '<i class="ti ti-check" style="color: #10B981;"></i> Copied!';
                 setTimeout(() => {
                     copyDiffBtn.innerHTML = originalHtml;
                 }, 2000);
-            } catch (err) {
-                console.error("Failed to copy:", err);
             }
         };
 
         acceptDiffBtn.onclick = () => {
             const currentContent = editorTextarea.value;
-            const updatedContent = currentContent.substring(0, selectionStart) + proposedText + currentContent.substring(selectionEnd);
-            editorTextarea.value = updatedContent;
-            renderEditor();
-            triggerAutosave();
-            diffModalOverlay.style.display = 'none';
+            const prev = {
+                content: currentContent,
+                start: editorTextarea.selectionStart,
+                end: editorTextarea.selectionEnd
+            };
+            const replaceStart = selectionStart;
+            const replaceEnd = (selectionEnd > selectionStart) ? selectionEnd : currentContent.length;
+            const updatedContent = currentContent.substring(0, replaceStart) + proposedText + currentContent.substring(replaceEnd);
+            const cursorPos = replaceStart + proposedText.length;
+            commitEditorMutation(updatedContent, cursorPos, cursorPos, true);
+            closeModal(diffModalOverlay);
+            if (typeof showUndoToast === 'function') {
+                showUndoToast('AI change applied', prev);
+            }
         };
 
-        rejectDiffBtn.onclick = () => diffModalOverlay.style.display = 'none';
-        closeDiffModal.onclick = () => diffModalOverlay.style.display = 'none';
+        rejectDiffBtn.onclick = () => closeModal(diffModalOverlay);
+        closeDiffModal.onclick = () => closeModal(diffModalOverlay);
 
         // AI Drawer side panel toggle
         aiDrawerToggle.onclick = () => {
             aiDrawer.classList.toggle('hidden');
+            if (typeof updateUIState === 'function') updateUIState();
             if (typeof updateBackdropState === 'function') updateBackdropState();
         };
 
         aiDrawerClose.onclick = () => {
             aiDrawer.classList.add('hidden');
+            if (typeof updateUIState === 'function') updateUIState();
             if (typeof updateBackdropState === 'function') updateBackdropState();
         };
 
         // AI Drawer draft action
         aiDraftBtn.onclick = async () => {
+            if (aiDraftBtn.disabled) return;
             const prompt = aiPrompt.value.trim();
-            if (!prompt) return;
+            if (!prompt) {
+                aiPrompt.focus();
+                return;
+            }
 
-            aiOutputBox.innerHTML = `
+            aiDraftBtn.disabled = true;
+            aiDraftBtn.setAttribute('aria-busy', 'true');
+            setAiThoughtsText('');
+            const targetEl = aiOutputContent || aiOutputBox;
+            targetEl.innerHTML = `
             <div style="padding: 10px;" aria-hidden="true">
                 <div class="skeleton-card"><div class="skeleton-line short"></div><div class="skeleton-line full"></div><div class="skeleton-line medium"></div></div>
             </div>`;
             aiInsertBtn.style.display = 'none';
 
-            const instruction = "You are a writing assistant. Draft a comprehensive piece based on the prompt instructions. Make it engaging, informative, and formatted in clean markdown. Return ONLY the generated text.";
-            const response = await runGeminiAI(instruction, prompt);
+            try {
+                const instruction = "You are a writing assistant. Draft a comprehensive piece based on the prompt instructions. Make it engaging, informative, and formatted in clean markdown. Return ONLY the generated text.";
+                const docContext = (includeDraftDocContext && editorTextarea.value.trim()) ? editorTextarea.value : '';
+                const response = await runGeminiAI(instruction, prompt, docContext);
 
-            if (response) {
-                aiOutputBox.innerHTML = parseMarkdown(response);
-                aiInsertBtn.style.display = 'block';
-                // Save reference of plain text for insertion
-                aiInsertBtn.onclick = () => {
-                    const start = editorTextarea.selectionStart;
-                    const text = editorTextarea.value;
-                    editorTextarea.value = text.substring(0, start) + "\n\n" + response + "\n\n" + text.substring(start);
-                    renderEditor();
-                    triggerAutosave();
-                    aiDrawer.classList.add('hidden');
-                    if (typeof updateBackdropState === 'function') updateBackdropState();
-                    alert("Draft inserted successfully.");
-                };
-            } else {
-                aiOutputBox.innerHTML = '<div class="ai-output-placeholder" style="color: #EF4444;" role="alert">Failed to generate draft. Please check your settings/API key.</div>';
+                if (response) {
+                    targetEl.innerHTML = parseMarkdown(response);
+                    aiInsertBtn.style.display = 'block';
+                    if (typeof announceA11y === 'function') announceA11y('AI draft ready.');
+                    aiInsertBtn.onclick = () => {
+                        const start = editorTextarea.selectionStart;
+                        const end = editorTextarea.selectionEnd;
+                        const text = editorTextarea.value;
+                        const prev = { content: text, start, end };
+                        const prefix = text.trim().length > 0 ? "\n\n" : "";
+                        const suffix = text.substring(end).trim().length > 0 ? "\n\n" : "";
+                        const inserted = prefix + response + suffix;
+                        const nextVal = text.substring(0, start) + inserted + text.substring(end);
+                        const cursorPos = start + inserted.length;
+                        commitEditorMutation(nextVal, cursorPos, cursorPos, true);
+                        aiDrawer.classList.add('hidden');
+                        if (typeof updateUIState === 'function') updateUIState();
+                        if (typeof updateBackdropState === 'function') updateBackdropState();
+                        if (typeof showUndoToast === 'function') {
+                            showUndoToast('Draft inserted', prev);
+                        }
+                    };
+                } else {
+                    targetEl.innerHTML = '<div class="ai-output-placeholder" style="color: #EF4444;" role="alert">Failed to generate draft. Please check your settings/API key.</div>';
+                    if (typeof announceA11y === 'function') announceA11y('Draft generation failed.');
+                }
+            } finally {
+                aiDraftBtn.disabled = false;
+                aiDraftBtn.removeAttribute('aria-busy');
             }
         };
 
-        // Global Keyboard Shortcut Handlers (Escape to close modals/drawers)
+        if (aiPrompt) {
+            aiPrompt.addEventListener('keydown', (e) => {
+                if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+                    e.preventDefault();
+                    aiDraftBtn.click();
+                }
+            });
+        }
+
+        // Global Keyboard Shortcut Handlers (Escape, Ctrl+K, Alt+1/2/3, Context Menu Arrows)
         document.addEventListener('keydown', (e) => {
+            if (customContextMenu && customContextMenu.style.display === 'flex') {
+                const items = Array.from(customContextMenu.querySelectorAll('.context-item:not([aria-disabled="true"])'));
+                if (items.length > 0 && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+                    e.preventDefault();
+                    const nextIdx = e.key === 'ArrowDown'
+                        ? (contextMenuHighlightIndex + 1) % items.length
+                        : (contextMenuHighlightIndex <= 0 ? items.length - 1 : contextMenuHighlightIndex - 1);
+                    setContextMenuHighlight(nextIdx);
+                    return;
+                }
+                if (items.length > 0 && e.key === 'Enter' && contextMenuHighlightIndex >= 0 && items[contextMenuHighlightIndex]) {
+                    e.preventDefault();
+                    items[contextMenuHighlightIndex].click();
+                    return;
+                }
+            }
+            if (e.altKey && !e.ctrlKey && !e.metaKey && ['1', '2', '3'].includes(e.key)) {
+                e.preventDefault();
+                if (e.key === '1') setViewMode('editor');
+                else if (e.key === '2') setViewMode('split');
+                else if (e.key === '3') setViewMode('preview');
+                return;
+            }
             if (e.altKey && (e.key === '\\' || e.code === 'Backslash')) {
                 e.preventDefault();
                 runUnifiedAIAction('continue');
                 return;
             }
-            if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+            if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'k') {
                 e.preventDefault();
                 if (typeof toggleEditorAiMenu === 'function') {
                     toggleEditorAiMenu(true);
@@ -7455,10 +8087,13 @@ Do not wrap the JSON output in markdown formatting (do not include \`\`\`json or
             }
             if (e.key === 'Escape') {
                 if (settingsModal && settingsModal.style.display !== 'none') {
-                    settingsModal.style.display = 'none';
+                    closeModal(settingsModal);
                 }
                 if (diffModalOverlay && diffModalOverlay.style.display !== 'none') {
-                    diffModalOverlay.style.display = 'none';
+                    closeModal(diffModalOverlay);
+                }
+                if (exportModal && exportModal.style.display !== 'none') {
+                    closeModal(exportModal);
                 }
                 if (customContextMenu && customContextMenu.style.display !== 'none') {
                     customContextMenu.style.display = 'none';
@@ -7468,6 +8103,7 @@ Do not wrap the JSON output in markdown formatting (do not include \`\`\`json or
                 }
                 if (aiDrawer && !aiDrawer.classList.contains('hidden')) {
                     aiDrawer.classList.add('hidden');
+                    if (typeof updateUIState === 'function') updateUIState();
                 }
                 if (window.innerWidth <= 768 && sidebar && !sidebar.classList.contains('hidden')) {
                     sidebar.classList.add('hidden');
@@ -7483,11 +8119,10 @@ Do not wrap the JSON output in markdown formatting (do not include \`\`\`json or
             if (typeof updateBackdropState === 'function') updateBackdropState();
         });
 
-        // Export button menu handler
+        // Export button menu handler (custom accessible modal instead of browser prompt)
         exportBtn.onclick = () => {
-            const format = prompt("Export Format: Choose 'md' for Markdown, 'txt' for Plain Text, 'html' for HTML, 'pdf' for PDF Document, or 'doc' for Word Document.", "md");
-            if (format && ['md', 'txt', 'html', 'pdf', 'doc'].includes(format.toLowerCase().trim())) {
-                exportDoc(format.toLowerCase().trim());
+            if (exportModal) {
+                openModal(exportModal, exportModal.querySelector('[data-export-format="md"]'));
             }
         };
 
@@ -7500,7 +8135,7 @@ Do not wrap the JSON output in markdown formatting (do not include \`\`\`json or
         // Register Service Worker with instant update check
         if ('serviceWorker' in navigator) {
             window.addEventListener('load', () => {
-                navigator.serviceWorker.register('./sw.js?v=20260824b', { updateViaCache: 'none' })
+                navigator.serviceWorker.register('./sw.js?v=2.8.1', { updateViaCache: 'none' })
                     .then((reg) => {
                         console.log('[ZenWrite PWA] Service Worker registered with scope:', reg.scope);
                         reg.update(); // Check for fresh worker immediately
@@ -7535,7 +8170,7 @@ Do not wrap the JSON output in markdown formatting (do not include \`\`\`json or
             deferredInstallPrompt = null;
         });
 
-        // --- Unified Header Clipboard Copy Controller ---
+        // --- Per-Pane Clipboard Copy Controllers (Preserve Selection Before Reading) ---
         function showCopySuccess(btnElement, message = 'Copied!') {
             if (!btnElement) return;
             const originalHTML = btnElement.innerHTML;
@@ -7547,161 +8182,151 @@ Do not wrap the JSON output in markdown formatting (do not include \`\`\`json or
             }, 2000);
         }
 
-        async function copyMarkdownText() {
-            const btn = document.getElementById('headerCopyBtn');
-            let textToCopy = '';
-            if (editorTextarea) {
-                const start = editorTextarea.selectionStart;
-                const end = editorTextarea.selectionEnd;
-                if (start !== end && start !== undefined && end !== undefined) {
-                    textToCopy = editorTextarea.value.substring(start, end);
-                } else {
-                    textToCopy = editorTextarea.value;
-                }
-            }
+        const previewCopyBtn = document.getElementById('previewCopyBtn');
+        const previewCopyDropdown = document.getElementById('previewCopyDropdown');
+        const previewCopyMenu = document.getElementById('previewCopyMenu');
+        const previewCopyRichTextOption = document.getElementById('previewCopyRichTextOption');
+        const previewCopyHtmlOption = document.getElementById('previewCopyHtmlOption');
+        const previewCopyPlainOption = document.getElementById('previewCopyPlainOption');
 
-            if (!textToCopy) return;
-
-            try {
-                if (navigator.clipboard && navigator.clipboard.writeText) {
-                    await navigator.clipboard.writeText(textToCopy);
-                } else {
-                    const temp = document.createElement('textarea');
-                    temp.value = textToCopy;
-                    document.body.appendChild(temp);
-                    temp.select();
-                    document.execCommand('copy');
-                    document.body.removeChild(temp);
-                }
-                showCopySuccess(btn, 'Copied!');
-            } catch (err) {
-                console.error('Failed to copy markdown:', err);
-            }
-        }
-
-        async function copyPreviewRichText() {
-            const btn = document.getElementById('headerCopyBtn');
-            let htmlToCopy = '';
-            let plainTextToCopy = '';
-
+        function getSelectedPreviewFragment() {
             const sel = window.getSelection();
             if (sel && sel.rangeCount > 0 && !sel.isCollapsed && previewContent && previewContent.contains(sel.anchorNode)) {
                 const container = document.createElement('div');
                 for (let i = 0; i < sel.rangeCount; i++) {
                     container.appendChild(sel.getRangeAt(i).cloneContents());
                 }
-                htmlToCopy = container.innerHTML;
-                plainTextToCopy = sel.toString();
-            } else if (previewContent) {
-                htmlToCopy = previewContent.innerHTML;
-                plainTextToCopy = previewContent.innerText || previewContent.textContent || '';
+                return { html: container.innerHTML, text: sel.toString(), hasSelection: true };
             }
+            return {
+                html: previewContent ? previewContent.innerHTML : '',
+                text: previewContent ? (previewContent.innerText || previewContent.textContent || '') : '',
+                hasSelection: false
+            };
+        }
 
-            if (!htmlToCopy) return;
+        async function copyMarkdownText(targetBtn = editorCopyBtn) {
+            let textToCopy = '';
+            let isSelection = false;
+            if (editorTextarea) {
+                const start = editorTextarea.selectionStart;
+                const end = editorTextarea.selectionEnd;
+                if (start !== end && start !== undefined && end !== undefined) {
+                    textToCopy = editorTextarea.value.substring(start, end);
+                    isSelection = true;
+                } else {
+                    textToCopy = editorTextarea.value;
+                }
+            }
+            if (!textToCopy) return;
+            const ok = await copyTextToClipboard(textToCopy);
+            if (ok) {
+                showCopySuccess(targetBtn, isSelection ? 'Copied!' : 'Copied MD');
+                if (typeof showUndoToast === 'function') {
+                    showUndoToast(isSelection ? 'Selected Markdown copied' : 'Markdown copied');
+                }
+            }
+        }
+
+        async function copyPreviewRichText(targetBtn = previewCopyBtn) {
+            if (!previewContent) return;
+            const { html: htmlToCopy, text: plainTextToCopy } = getSelectedPreviewFragment();
+            if (!htmlToCopy && !plainTextToCopy) return;
 
             try {
                 if (navigator.clipboard && window.ClipboardItem) {
-                    const blobHtml = new Blob([htmlToCopy], { type: 'text/html' });
-                    const blobText = new Blob([plainTextToCopy], { type: 'text/plain' });
                     const item = new ClipboardItem({
-                        'text/html': blobHtml,
-                        'text/plain': blobText
+                        'text/html': new Blob([htmlToCopy], { type: 'text/html' }),
+                        'text/plain': new Blob([plainTextToCopy], { type: 'text/plain' })
                     });
                     await navigator.clipboard.write([item]);
-                } else if (navigator.clipboard && navigator.clipboard.writeText) {
-                    await navigator.clipboard.writeText(plainTextToCopy);
                 } else {
-                    const range = document.createRange();
-                    range.selectNodeContents(previewContent);
-                    const selection = window.getSelection();
-                    selection.removeAllRanges();
-                    selection.addRange(range);
-                    document.execCommand('copy');
-                    selection.removeAllRanges();
+                    await copyTextToClipboard(plainTextToCopy);
                 }
-                showCopySuccess(btn, 'Copied!');
+                showCopySuccess(targetBtn, 'Copied!');
+                if (typeof showUndoToast === 'function') showUndoToast('Rich text copied');
             } catch (err) {
                 console.error('Failed to copy rich text:', err);
-                try {
-                    await navigator.clipboard.writeText(plainTextToCopy);
-                    showCopySuccess(btn, 'Copied Text!');
-                } catch (fallbackErr) {
-                    console.error('Fallback copy failed:', fallbackErr);
-                }
+                const ok = await copyTextToClipboard(plainTextToCopy);
+                if (ok) showCopySuccess(targetBtn, 'Copied Text');
             }
         }
 
-        async function copyPreviewHtmlSource() {
-            const btn = document.getElementById('headerCopyBtn');
+        async function copyPreviewHtmlSource(targetBtn = previewCopyBtn) {
             if (!previewContent) return;
-            const htmlToCopy = previewContent.innerHTML;
+            const { html: htmlToCopy } = getSelectedPreviewFragment();
             if (!htmlToCopy) return;
-
-            try {
-                if (navigator.clipboard && navigator.clipboard.writeText) {
-                    await navigator.clipboard.writeText(htmlToCopy);
-                } else {
-                    const temp = document.createElement('textarea');
-                    temp.value = htmlToCopy;
-                    document.body.appendChild(temp);
-                    temp.select();
-                    document.execCommand('copy');
-                    document.body.removeChild(temp);
-                }
-                showCopySuccess(btn, 'Copied HTML!');
-            } catch (err) {
-                console.error('Failed to copy HTML source:', err);
+            const ok = await copyTextToClipboard(htmlToCopy);
+            if (ok) {
+                showCopySuccess(targetBtn, 'Copied HTML');
+                if (typeof showUndoToast === 'function') showUndoToast('HTML source copied');
             }
         }
 
-        // Setup unified header copy dropdown
-        const headerCopyBtn = document.getElementById('headerCopyBtn');
-        const headerCopyDropdown = document.getElementById('headerCopyDropdown');
-        const headerCopyMenu = document.getElementById('headerCopyMenu');
-        const copyMarkdownOption = document.getElementById('copyMarkdownOption');
-        const copyRichTextOption = document.getElementById('copyRichTextOption');
-        const copyHtmlOption = document.getElementById('copyHtmlOption');
+        async function copyPreviewPlainText(targetBtn = previewCopyBtn) {
+            if (!previewContent) return;
+            const { text: plainToCopy } = getSelectedPreviewFragment();
+            if (!plainToCopy) return;
+            const ok = await copyTextToClipboard(plainToCopy);
+            if (ok) {
+                showCopySuccess(targetBtn, 'Copied Text');
+                if (typeof showUndoToast === 'function') showUndoToast('Plain text copied');
+            }
+        }
 
-        if (headerCopyBtn && headerCopyMenu) {
-            headerCopyBtn.onclick = (e) => {
+        // Prevent copy buttons from clearing active selection before reading it
+        [editorCopyBtn, previewCopyBtn, previewCopyMenu].forEach(el => {
+            if (el) el.addEventListener('mousedown', (e) => e.preventDefault());
+        });
+
+        if (editorCopyBtn) {
+            editorCopyBtn.onclick = (e) => {
+                e.stopPropagation();
+                copyMarkdownText(editorCopyBtn);
+            };
+        }
+
+        if (previewCopyBtn && previewCopyMenu) {
+            previewCopyBtn.onclick = (e) => {
                 e.stopPropagation();
                 if (editorAiDropdown) {
                     editorAiDropdown.classList.remove('open');
                     if (editorAiMenu) editorAiMenu.classList.remove('show');
+                    if (editorAiBtn) editorAiBtn.setAttribute('aria-expanded', 'false');
                 }
-                const isShown = headerCopyMenu.classList.toggle('show');
-                if (headerCopyDropdown) headerCopyDropdown.classList.toggle('open', isShown);
-                headerCopyBtn.setAttribute('aria-expanded', isShown ? 'true' : 'false');
+                const isShown = previewCopyMenu.classList.toggle('show');
+                if (previewCopyDropdown) previewCopyDropdown.classList.toggle('open', isShown);
+                previewCopyBtn.setAttribute('aria-expanded', isShown ? 'true' : 'false');
             };
         }
 
-        if (copyMarkdownOption) {
-            copyMarkdownOption.onclick = (e) => {
+        function closePreviewCopyMenu() {
+            if (previewCopyMenu) previewCopyMenu.classList.remove('show');
+            if (previewCopyDropdown) previewCopyDropdown.classList.remove('open');
+            if (previewCopyBtn) previewCopyBtn.setAttribute('aria-expanded', 'false');
+        }
+
+        if (previewCopyRichTextOption) {
+            previewCopyRichTextOption.onclick = (e) => {
                 e.stopPropagation();
-                if (headerCopyMenu) headerCopyMenu.classList.remove('show');
-                if (headerCopyDropdown) headerCopyDropdown.classList.remove('open');
-                if (headerCopyBtn) headerCopyBtn.setAttribute('aria-expanded', 'false');
-                copyMarkdownText();
+                closePreviewCopyMenu();
+                copyPreviewRichText(previewCopyBtn);
             };
         }
 
-        if (copyRichTextOption) {
-            copyRichTextOption.onclick = (e) => {
+        if (previewCopyHtmlOption) {
+            previewCopyHtmlOption.onclick = (e) => {
                 e.stopPropagation();
-                if (headerCopyMenu) headerCopyMenu.classList.remove('show');
-                if (headerCopyDropdown) headerCopyDropdown.classList.remove('open');
-                if (headerCopyBtn) headerCopyBtn.setAttribute('aria-expanded', 'false');
-                copyPreviewRichText();
+                closePreviewCopyMenu();
+                copyPreviewHtmlSource(previewCopyBtn);
             };
         }
 
-        if (copyHtmlOption) {
-            copyHtmlOption.onclick = (e) => {
+        if (previewCopyPlainOption) {
+            previewCopyPlainOption.onclick = (e) => {
                 e.stopPropagation();
-                if (headerCopyMenu) headerCopyMenu.classList.remove('show');
-                if (headerCopyDropdown) headerCopyDropdown.classList.remove('open');
-                if (headerCopyBtn) headerCopyBtn.setAttribute('aria-expanded', 'false');
-                copyPreviewHtmlSource();
+                closePreviewCopyMenu();
+                copyPreviewPlainText(previewCopyBtn);
             };
         }
 
@@ -8167,8 +8792,8 @@ Do not wrap the JSON output in markdown formatting (do not include \`\`\`json or
                     }
                     promptStudioInput.focus();
                     if (navigator.vibrate) navigator.vibrate(15);
-                } else {
-                    alert("Editor has no text to grab. Type or select some text first.");
+                } else if (typeof showUndoToast === 'function') {
+                    showUndoToast('Editor has no text to grab. Type or select text first.');
                 }
             };
         }
@@ -8185,7 +8810,9 @@ Do not wrap the JSON output in markdown formatting (do not include \`\`\`json or
             promptStudioGenBtn.onclick = async () => {
                 const rawTask = promptStudioInput ? promptStudioInput.value.trim() : '';
                 if (!rawTask) {
-                    alert("Please enter or paste text to engineer.");
+                    if (typeof showUndoToast === 'function') {
+                        showUndoToast('Please enter or paste text to engineer.');
+                    }
                     if (promptStudioInput) promptStudioInput.focus();
                     return;
                 }
@@ -8293,10 +8920,8 @@ Do not wrap the JSON output in markdown formatting (do not include \`\`\`json or
         }
 
         document.addEventListener('click', (e) => {
-            if (headerCopyDropdown && !headerCopyDropdown.contains(e.target)) {
-                if (headerCopyMenu) headerCopyMenu.classList.remove('show');
-                headerCopyDropdown.classList.remove('open');
-                if (headerCopyBtn) headerCopyBtn.setAttribute('aria-expanded', 'false');
+            if (previewCopyDropdown && !previewCopyDropdown.contains(e.target)) {
+                closePreviewCopyMenu();
             }
             if (editorAiDropdown && !editorAiDropdown.contains(e.target)) {
                 if (editorAiMenu) editorAiMenu.classList.remove('show');
@@ -8324,34 +8949,15 @@ Do not wrap the JSON output in markdown formatting (do not include \`\`\`json or
             };
         }
 
-        // Studio Header Quick Actions
-        const previewCopyHtmlBtn = document.getElementById('previewCopyHtmlBtn');
+        // Preview Reading Mode Expand Toggle
         const previewExpandBtn = document.getElementById('previewExpandBtn');
-
-        if (previewCopyHtmlBtn) {
-            previewCopyHtmlBtn.onclick = async () => {
-                if (previewContent) {
-                    await copyTextToClipboard(previewContent.innerHTML);
-                    if (typeof showUndoToast === 'function') {
-                        showUndoToast('Rendered HTML copied to clipboard');
-                    }
-                }
-            };
-        }
-
         if (previewExpandBtn) {
             previewExpandBtn.onclick = () => {
-                if (typeof applyEditorSplitRatio === 'function') {
-                    if (editorSplitRatio <= 0.25) {
-                        applyEditorSplitRatio(0.5, true);
-                    } else {
-                        applyEditorSplitRatio(0.2, true);
-                    }
-                }
+                setViewMode(viewMode === 'preview' ? 'split' : 'preview');
             };
         }
 
-        // Studio Feedback Buttons
+        // Bottom Studio Feedback Buttons
         const feedbackGoodBtn = document.getElementById('feedbackGoodBtn');
         const feedbackBadBtn = document.getElementById('feedbackBadBtn');
 
