@@ -1,8 +1,8 @@
 {
-  "version": "2.8.2",
+  "version": "2.8.3",
   "releasedAt": "2026-12-04",
-  "notes": "Upgraded Write a reply (R) with 4-strategy WhatsApp WebView2/UIA chat pane reader (focused-pane ancestor, reverse cached scan, TextPattern fallback, clipboard) plus structural diagnostics.",
+  "notes": "Upgraded Write a reply (R) with RAM-only multimodal visual chat reader for WhatsApp Desktop/WebView2 (reads bubbles, quoted replies & shared screenshots) and removed automatic stale clipboard fallback.",
   "exeUrl": "https://raw.githubusercontent.com/khalifa-branding/ZenWrite/main/desktop-assistant/ZenWriteQuickAssist.exe",
   "zipUrl": "https://github.com/khalifa-branding/ZenWrite/raw/main/ZenWrite-QuickAssist-Windows.zip",
-  "sha256": "4064a61ec40db895a1d8dc0e70a7c49a34d32413c060db3fbe8798420c22fd8d"
+  "sha256": "0988bbfa9211e0d9c8a46a49e62d65c9d2f1e5fd7c8c0fccc919d8b7758bc9d8"
 }

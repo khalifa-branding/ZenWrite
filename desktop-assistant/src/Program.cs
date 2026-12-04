@@ -28,8 +28,8 @@ using System.Windows.Shapes;
 using Microsoft.Win32;
 using WinForms = System.Windows.Forms;
 
-[assembly: System.Reflection.AssemblyVersion("2.8.2.0")]
-[assembly: System.Reflection.AssemblyFileVersion("2.8.2.0")]
+[assembly: System.Reflection.AssemblyVersion("2.8.3.0")]
+[assembly: System.Reflection.AssemblyFileVersion("2.8.3.0")]
 [assembly: System.Reflection.AssemblyProduct("ZenWrite Quick Assist")]
 
 namespace ZenWriteQuickAssist
@@ -61,6 +61,20 @@ namespace ZenWriteQuickAssist
 
         public const uint INPUT_KEYBOARD = 1;
         public const uint KEYEVENTF_KEYUP = 0x0002;
+        public const uint WM_GETOBJECT = 0x003D;
+        public const int OBJID_CLIENT = -4;
+        public const uint SMTO_ABORTIFHUNG = 0x0002;
+        public const int DWMWA_EXTENDED_FRAME_BOUNDS = 9;
+        public const uint PW_RENDERFULLCONTENT = 2;
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct RECT
+        {
+            public int Left;
+            public int Top;
+            public int Right;
+            public int Bottom;
+        }
 
         [StructLayout(LayoutKind.Sequential)]
         public struct POINT
@@ -145,6 +159,33 @@ namespace ZenWriteQuickAssist
 
         [DllImport("user32.dll")]
         public static extern bool DestroyIcon(IntPtr hIcon);
+
+        [DllImport("user32.dll")]
+        public static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+
+        [DllImport("dwmapi.dll")]
+        public static extern int DwmGetWindowAttribute(IntPtr hwnd, int dwAttribute, out RECT pvAttribute, int cbAttribute);
+
+        [DllImport("user32.dll")]
+        public static extern bool PrintWindow(IntPtr hwnd, IntPtr hdcBlt, uint nFlags);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam, uint fuFlags, uint uTimeout, out IntPtr lpdwResult);
+
+        public static bool GetAccurateWindowRect(IntPtr hwnd, out RECT rect)
+        {
+            rect = new RECT();
+            if (hwnd == IntPtr.Zero) return false;
+            try
+            {
+                if (DwmGetWindowAttribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, out rect, Marshal.SizeOf(typeof(RECT))) == 0)
+                {
+                    if ((rect.Right - rect.Left) > 0 && (rect.Bottom - rect.Top) > 0) return true;
+                }
+            }
+            catch { }
+            return GetWindowRect(hwnd, out rect);
+        }
 
         public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
 
@@ -313,7 +354,10 @@ namespace ZenWriteQuickAssist
         public string CapturedText;
         public string ThreadContext;
         public string ThreadSummary;
-        public string ThreadSource; // "window", "clipboard", or ""
+        public string ThreadSource; // "window", "vision", "clipboard", or ""
+        public string WindowImageBase64;
+        public string WindowImageMime;
+        public int WindowImageBytes;
         public bool WasWholeBox;
         public string SavedClipboardText;
         public bool HadClipboardText;
@@ -687,6 +731,151 @@ namespace ZenWriteQuickAssist
             return "";
         }
 
+        private static bool HasVisualContent(System.Drawing.Bitmap bmp)
+        {
+            if (bmp == null || bmp.Width < 16 || bmp.Height < 16) return false;
+            System.Drawing.Color first = bmp.GetPixel(bmp.Width / 5, bmp.Height / 5);
+            for (int r = 1; r <= 4; r++)
+            {
+                for (int c = 1; c <= 4; c++)
+                {
+                    int x = Math.Min(bmp.Width - 1, (bmp.Width * c) / 5);
+                    int y = Math.Min(bmp.Height - 1, (bmp.Height * r) / 5);
+                    System.Drawing.Color px = bmp.GetPixel(x, y);
+                    if (Math.Abs(px.R - first.R) > 3 ||
+                        Math.Abs(px.G - first.G) > 3 ||
+                        Math.Abs(px.B - first.B) > 3)
+                    {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+
+        public static string EncodeBitmapToJpegBase64(System.Drawing.Bitmap src, int maxDim, long quality, out int byteLen)
+        {
+            byteLen = 0;
+            if (src == null || src.Width <= 0 || src.Height <= 0) return null;
+
+            int targetW = src.Width;
+            int targetH = src.Height;
+            if (targetW > maxDim || targetH > maxDim)
+            {
+                double scale = Math.Min((double)maxDim / targetW, (double)maxDim / targetH);
+                targetW = Math.Max(1, (int)Math.Round(targetW * scale));
+                targetH = Math.Max(1, (int)Math.Round(targetH * scale));
+            }
+
+            System.Drawing.Bitmap resized = null;
+            try
+            {
+                System.Drawing.Bitmap encodeTarget = src;
+                if (targetW != src.Width || targetH != src.Height)
+                {
+                    resized = new System.Drawing.Bitmap(targetW, targetH, System.Drawing.Imaging.PixelFormat.Format24bppRgb);
+                    using (System.Drawing.Graphics g = System.Drawing.Graphics.FromImage(resized))
+                    {
+                        g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+                        g.DrawImage(src, 0, 0, targetW, targetH);
+                    }
+                    encodeTarget = resized;
+                }
+
+                System.Drawing.Imaging.ImageCodecInfo jpgCodec = null;
+                System.Drawing.Imaging.ImageCodecInfo[] codecs = System.Drawing.Imaging.ImageCodecInfo.GetImageEncoders();
+                for (int i = 0; i < codecs.Length; i++)
+                {
+                    if (string.Equals(codecs[i].MimeType, "image/jpeg", StringComparison.OrdinalIgnoreCase))
+                    {
+                        jpgCodec = codecs[i];
+                        break;
+                    }
+                }
+
+                using (MemoryStream ms = new MemoryStream())
+                {
+                    if (jpgCodec != null)
+                    {
+                        using (System.Drawing.Imaging.EncoderParameters ep = new System.Drawing.Imaging.EncoderParameters(1))
+                        {
+                            ep.Param[0] = new System.Drawing.Imaging.EncoderParameter(System.Drawing.Imaging.Encoder.Quality, quality);
+                            encodeTarget.Save(ms, jpgCodec, ep);
+                        }
+                    }
+                    else
+                    {
+                        encodeTarget.Save(ms, System.Drawing.Imaging.ImageFormat.Jpeg);
+                    }
+
+                    byte[] bytes = ms.ToArray();
+                    byteLen = bytes.Length;
+                    return Convert.ToBase64String(bytes);
+                }
+            }
+            finally
+            {
+                if (resized != null) resized.Dispose();
+            }
+        }
+
+        public static bool CaptureWindowSnapshot(TargetAppContext ctx, IntPtr hwnd)
+        {
+            if (ctx == null || hwnd == IntPtr.Zero) return false;
+            if (ctx.Channel != "whatsapp" && ctx.Channel != "email" && ctx.Channel != "chat") return false;
+
+            try
+            {
+                Native.RECT rc;
+                if (!Native.GetAccurateWindowRect(hwnd, out rc)) return false;
+
+                System.Drawing.Rectangle winRect = new System.Drawing.Rectangle(
+                    rc.Left,
+                    rc.Top,
+                    rc.Right - rc.Left,
+                    rc.Bottom - rc.Top);
+                System.Drawing.Rectangle vs = WinForms.SystemInformation.VirtualScreen;
+                System.Drawing.Rectangle crop = System.Drawing.Rectangle.Intersect(winRect, vs);
+                if (crop.Width < 120 || crop.Height < 120) return false;
+
+                using (System.Drawing.Bitmap bmp = new System.Drawing.Bitmap(crop.Width, crop.Height, System.Drawing.Imaging.PixelFormat.Format24bppRgb))
+                {
+                    using (System.Drawing.Graphics g = System.Drawing.Graphics.FromImage(bmp))
+                    {
+                        g.CopyFromScreen(crop.Left, crop.Top, 0, 0, new System.Drawing.Size(crop.Width, crop.Height), System.Drawing.CopyPixelOperation.SourceCopy);
+
+                        if (!HasVisualContent(bmp))
+                        {
+                            IntPtr hdc = g.GetHdc();
+                            try
+                            {
+                                Native.PrintWindow(hwnd, hdc, Native.PW_RENDERFULLCONTENT);
+                            }
+                            finally
+                            {
+                                g.ReleaseHdc(hdc);
+                            }
+                        }
+                    }
+
+                    if (!HasVisualContent(bmp)) return false;
+
+                    int byteLen;
+                    string b64 = EncodeBitmapToJpegBase64(bmp, 1280, 80L, out byteLen);
+                    if (string.IsNullOrEmpty(b64) || byteLen <= 0) return false;
+
+                    ctx.WindowImageBase64 = b64;
+                    ctx.WindowImageMime = "image/jpeg";
+                    ctx.WindowImageBytes = byteLen;
+                    return true;
+                }
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
         private static void WriteDiagLog(
             TargetAppContext ctx,
             string strategy,
@@ -701,7 +890,7 @@ namespace ZenWriteQuickAssist
             {
                 string logPath = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "zenwrite-quickassist-reply.log");
                 string line = string.Format(
-                    "{0} | proc={1} | ch={2} | strat={3} | found={4} | on={5} | rel={6} | tpLen={7} | src={8} | ms={9} | err={10}",
+                    "{0} | proc={1} | ch={2} | strat={3} | found={4} | on={5} | rel={6} | tpLen={7} | imgB={8} | src={9} | ms={10} | err={11}",
                     DateTime.UtcNow.ToString("o"),
                     ctx != null ? (ctx.ProcessName ?? "") : "",
                     ctx != null ? (ctx.Channel ?? "") : "",
@@ -710,6 +899,7 @@ namespace ZenWriteQuickAssist
                     onscreenKept,
                     relaxedKept,
                     textPatternLen,
+                    ctx != null ? ctx.WindowImageBytes : 0,
                     ctx != null ? (ctx.ThreadSource ?? "") : "",
                     elapsedMs,
                     err ?? "");
@@ -833,6 +1023,15 @@ namespace ZenWriteQuickAssist
                             {
                                 try
                                 {
+                                    IntPtr unused;
+                                    Native.SendMessageTimeout(
+                                        webChildren[i],
+                                        Native.WM_GETOBJECT,
+                                        IntPtr.Zero,
+                                        (IntPtr)Native.OBJID_CLIENT,
+                                        Native.SMTO_ABORTIFHUNG,
+                                        120,
+                                        out unused);
                                     UIA.AutomationElement childEl = UIA.AutomationElement.FromHandle(webChildren[i]);
                                     if (childEl != null)
                                     {
@@ -930,21 +1129,12 @@ namespace ZenWriteQuickAssist
                 diagErr = "outer:" + ex.GetType().Name;
             }
 
-            // Strategy 4: Clipboard fallback (copied message before hotkey)
-            if (string.IsNullOrEmpty(ctx.ThreadContext))
+            // Vision fallback when UI Automation cannot read the chat tree (never silently use stale clipboard text)
+            if (string.IsNullOrEmpty(ctx.ThreadContext) && !string.IsNullOrEmpty(ctx.WindowImageBase64))
             {
-                string clipClean = CleanText(savedClipboard);
-                string capturedClean = CleanText(ctx.CapturedText);
-                if (!string.IsNullOrEmpty(clipClean) &&
-                    clipClean.Length <= 1500 &&
-                    !IsNoiseText(clipClean) &&
-                    !string.Equals(clipClean, capturedClean, StringComparison.OrdinalIgnoreCase))
-                {
-                    ctx.ThreadContext = "LATEST UNANSWERED INCOMING MESSAGE(S) TO REPLY TO:\n- " + clipClean;
-                    ctx.ThreadSummary = SummarizeLatest(clipClean);
-                    ctx.ThreadSource = "clipboard";
-                    diagStrategy = "clipboard";
-                }
+                ctx.ThreadSource = "vision";
+                ctx.ThreadSummary = "Active " + (string.IsNullOrWhiteSpace(ctx.AppName) ? "Chat" : ctx.AppName) + " chat";
+                diagStrategy = "vision-snapshot";
             }
 
             WriteDiagLog(ctx, diagStrategy, diagFound, diagOn, diagRel, diagTpLen, sw.ElapsedMilliseconds, diagErr);
@@ -1218,12 +1408,33 @@ namespace ZenWriteQuickAssist
             }
 
             string threadCtx = ctx != null ? (ctx.ThreadContext ?? "").Trim() : "";
+            bool hasVision = (action == "write-reply" && threadCtx.Length == 0 && ctx != null && !string.IsNullOrWhiteSpace(ctx.WindowImageBase64));
 
             string task;
             switch (action)
             {
                 case "write-reply":
-                    if (threadCtx.Length > 0 && safeDraft.Length > 0 && safeCustom.Length > 0)
+                    if (hasVision)
+                    {
+                        StringBuilder vis = new StringBuilder();
+                        vis.Append("Task: Carefully examine the attached screenshot of the user's active ").Append(appName).AppendLine(" window and write You's ready-to-send reply.");
+                        vis.AppendLine("- If a left-hand chat-list sidebar is visible, completely ignore it and focus ONLY on the currently open active chat pane.");
+                        vis.AppendLine("- Distinguish speakers visually: right-aligned colored/accent message bubbles are sent by You (the user); left-aligned grey/dark/white message bubbles are sent by the Other person.");
+                        vis.AppendLine("- Read any quoted reply blocks and any readable text inside shared images/screenshots inside the active chat.");
+                        vis.AppendLine("- Focus on the bottom-most recent messages at the end of the conversation.");
+                        if (safeDraft.Length > 0 && safeCustom.Length > 0)
+                            vis.Append("- Incorporate the user's rough draft and specific direction: \"").Append(safeCustom).AppendLine("\".");
+                        else if (safeCustom.Length > 0)
+                            vis.Append("- Follow this specific instruction from the user: \"").Append(safeCustom).AppendLine("\".");
+                        else if (safeDraft.Length > 0)
+                            vis.AppendLine("- Incorporate and polish the user's rough draft below into this reply.");
+                        else
+                            vis.AppendLine("- Address every question, detail, or context at the end of the chat. If Other's latest message is a brief acknowledgment (such as 'ok', 'ok sir', or 'noted'), write a brief, polite, context-appropriate acknowledgment or follow-up matching the ongoing conversation.");
+                        vis.AppendLine("- Match the exact language, script, and tone of the chat (e.g., English, Hinglish, Hindi).");
+                        vis.Append("- Strictly output ONLY the ready-to-send reply text. Never describe the screenshot, never summarize the thread, and never invent unrelated topics.");
+                        task = vis.ToString();
+                    }
+                    else if (threadCtx.Length > 0 && safeDraft.Length > 0 && safeCustom.Length > 0)
                         task = "Task: Write You's direct, smart, context-aware reply to Other's latest incoming message(s) below, incorporating the user's rough draft and specific direction: \"" + safeCustom + "\". Match the language, tone, and conciseness of the chat. Address every concrete question or detail raised; never output generic filler.";
                     else if (threadCtx.Length > 0 && safeCustom.Length > 0)
                         task = "Task: Write You's direct, smart, context-aware reply to Other's latest incoming message(s) below following the user's instruction: \"" + safeCustom + "\". Match the chat's language and tone, address every point directly, and never output generic filler.";
@@ -1303,7 +1514,12 @@ namespace ZenWriteQuickAssist
             return full.ToString();
         }
 
-        public static async Task<AiResult> GenerateAsync(AppSettings settings, string prompt, bool isGrammar, bool regenerate)
+        public static Task<AiResult> GenerateAsync(AppSettings settings, string prompt, bool isGrammar, bool regenerate)
+        {
+            return GenerateAsync(settings, prompt, isGrammar, regenerate, null, null);
+        }
+
+        public static async Task<AiResult> GenerateAsync(AppSettings settings, string prompt, bool isGrammar, bool regenerate, string imageBase64, string imageMime)
         {
             List<string> keys = ParseApiKeys(settings != null ? settings.ApiKey : "");
             if (keys.Count == 0)
@@ -1319,6 +1535,7 @@ namespace ZenWriteQuickAssist
             List<string> models = GetModelLadder(settings.AiModel);
             double temp = isGrammar ? 0.15 : (regenerate ? 0.55 : 0.32);
             JavaScriptSerializer ser = new JavaScriptSerializer();
+            ser.MaxJsonLength = 8 * 1024 * 1024;
             string lastError = "Could not reach Gemini API. Check your internet connection and API key.";
 
             for (int kIdx = 0; kIdx < keys.Count; kIdx++)
@@ -1340,7 +1557,19 @@ namespace ZenWriteQuickAssist
                         Dictionary<string, object> partObj = new Dictionary<string, object>();
                         partObj["text"] = prompt;
                         Dictionary<string, object> contentObj = new Dictionary<string, object>();
-                        contentObj["parts"] = new object[] { partObj };
+                        if (!string.IsNullOrEmpty(imageBase64))
+                        {
+                            Dictionary<string, object> inlineData = new Dictionary<string, object>();
+                            inlineData["mimeType"] = string.IsNullOrEmpty(imageMime) ? "image/jpeg" : imageMime;
+                            inlineData["data"] = imageBase64;
+                            Dictionary<string, object> imgPartObj = new Dictionary<string, object>();
+                            imgPartObj["inlineData"] = inlineData;
+                            contentObj["parts"] = new object[] { partObj, imgPartObj };
+                        }
+                        else
+                        {
+                            contentObj["parts"] = new object[] { partObj };
+                        }
                         payloadObj["contents"] = new object[] { contentObj };
 
                         Dictionary<string, object> genCfg = new Dictionary<string, object>();
@@ -1475,7 +1704,7 @@ namespace ZenWriteQuickAssist
 
     internal static class UpdateEngine
     {
-        public const string CurrentVersion = "2.8.2";
+        public const string CurrentVersion = "2.8.3";
         public const string ManifestUrl = "https://raw.githubusercontent.com/khalifa-branding/ZenWrite/main/desktop-assistant/version.json";
         private static readonly HttpClient UpdateHttp = new HttpClient { Timeout = TimeSpan.FromSeconds(12) };
 
@@ -1851,12 +2080,21 @@ namespace ZenWriteQuickAssist
             return ctx == null || ctx.Channel != "antigravity";
         }
 
+        private void ClearSensitiveSnapshot()
+        {
+            if (_ctx != null)
+            {
+                _ctx.WindowImageBase64 = null;
+                _ctx.WindowImageBytes = 0;
+            }
+        }
+
         public void ShowForContext(TargetAppContext ctx)
         {
             _ctx = ctx;
             _showTranslate = false;
             bool hasText = !string.IsNullOrWhiteSpace(ctx.CapturedText);
-            bool hasThread = !string.IsNullOrWhiteSpace(ctx.ThreadContext);
+            bool hasThread = !string.IsNullOrWhiteSpace(ctx.ThreadContext) || !string.IsNullOrWhiteSpace(ctx.WindowImageBase64);
             _showCustom = !hasText && !hasThread;
             _activeAction = null;
             _activeActionLabel = null;
@@ -1926,6 +2164,7 @@ namespace ZenWriteQuickAssist
         {
             _requestSeq++;
             Hide();
+            ClearSensitiveSnapshot();
             if (_ctx != null)
             {
                 SafeClipboard.RestoreIfSaved(_ctx);
@@ -2103,7 +2342,7 @@ namespace ZenWriteQuickAssist
             header.Children.Add(titleRow);
             _rootPanel.Children.Add(header);
 
-            bool hasThread = _ctx != null && !string.IsNullOrWhiteSpace(_ctx.ThreadContext);
+            bool hasThread = _ctx != null && (!string.IsNullOrWhiteSpace(_ctx.ThreadContext) || !string.IsNullOrWhiteSpace(_ctx.WindowImageBase64));
             if (SupportsWriteReply(_ctx))
             {
                 System.Windows.Controls.Button replyRow = MakeMenuRow(
@@ -2221,7 +2460,12 @@ namespace ZenWriteQuickAssist
 
             // Footer hint
             string footerText;
-            if (!string.IsNullOrWhiteSpace(_ctx != null ? _ctx.ThreadSummary : ""))
+            if (_ctx != null && _ctx.ThreadSource == "vision" && !string.IsNullOrWhiteSpace(_ctx.WindowImageBase64))
+            {
+                string appLabel = string.IsNullOrWhiteSpace(_ctx.AppName) ? "Chat" : _ctx.AppName;
+                footerText = "Press R to reply  \u00B7  Active " + appLabel + " chat ready";
+            }
+            else if (!string.IsNullOrWhiteSpace(_ctx != null ? _ctx.ThreadSummary : ""))
             {
                 string srcTag = (_ctx.ThreadSource == "clipboard") ? "Clipboard" : "Chat";
                 footerText = "Press R to reply  \u00B7  " + srcTag + ": " + _ctx.ThreadSummary;
@@ -2309,6 +2553,7 @@ namespace ZenWriteQuickAssist
                     {
                         _applying = true;
                         Hide();
+                        ClearSensitiveSnapshot();
                         _host.OpenSettingsWindow();
                     };
                     actions.Children.Add(openSet);
@@ -2319,6 +2564,25 @@ namespace ZenWriteQuickAssist
                     DockPanel.SetDock(retryBtn, Dock.Right);
                     retryBtn.Click += (s, e) => RunAction(_activeAction, _activeActionLabel, _lastSteer, _lastTargetLang, true);
                     actions.Children.Add(retryBtn);
+
+                    if (res.Code == "NO_CHAT_CONTEXT" && _ctx != null)
+                    {
+                        string clipClean = ThreadContextReader.CleanText(_ctx.SavedClipboardText);
+                        if (!string.IsNullOrEmpty(clipClean) && clipClean.Length <= 1500 && !ThreadContextReader.IsNoiseText(clipClean))
+                        {
+                            System.Windows.Controls.Button useClipBtn = MakeSecondaryButton("Use clipboard");
+                            useClipBtn.Margin = new Thickness(0, 0, 6, 0);
+                            DockPanel.SetDock(useClipBtn, Dock.Right);
+                            useClipBtn.Click += (s, e) =>
+                            {
+                                _ctx.ThreadContext = "LATEST UNANSWERED INCOMING MESSAGE(S) TO REPLY TO:\n- " + clipClean;
+                                _ctx.ThreadSummary = ThreadContextReader.SummarizeLatest(clipClean);
+                                _ctx.ThreadSource = "clipboard";
+                                RunAction("write-reply", "Write a reply", _lastSteer, "", false);
+                            };
+                            actions.Children.Add(useClipBtn);
+                        }
+                    }
                 }
 
                 System.Windows.Controls.Button backBtn = MakeSecondaryButton("Back");
@@ -2334,16 +2598,31 @@ namespace ZenWriteQuickAssist
 
             _activeResult = res.Text;
 
-            if (_activeAction == "write-reply" && _ctx != null && !string.IsNullOrWhiteSpace(_ctx.ThreadSummary))
+            if (_activeAction == "write-reply" && _ctx != null)
             {
-                body.Children.Add(new TextBlock
+                if (_ctx.ThreadSource == "vision" && !string.IsNullOrWhiteSpace(_ctx.WindowImageBase64))
                 {
-                    Text = "Replying to: " + _ctx.ThreadSummary,
-                    FontSize = 11,
-                    Foreground = BrushFromHex("#8B949E"),
-                    Margin = new Thickness(2, 0, 2, 6),
-                    TextTrimming = TextTrimming.CharacterEllipsis
-                });
+                    string appLabel = string.IsNullOrWhiteSpace(_ctx.AppName) ? "Chat" : _ctx.AppName;
+                    body.Children.Add(new TextBlock
+                    {
+                        Text = "Read from active " + appLabel + " chat",
+                        FontSize = 11,
+                        Foreground = BrushFromHex("#8B949E"),
+                        Margin = new Thickness(2, 0, 2, 6),
+                        TextTrimming = TextTrimming.CharacterEllipsis
+                    });
+                }
+                else if (!string.IsNullOrWhiteSpace(_ctx.ThreadSummary))
+                {
+                    body.Children.Add(new TextBlock
+                    {
+                        Text = "Replying to: " + _ctx.ThreadSummary,
+                        FontSize = 11,
+                        Foreground = BrushFromHex("#8B949E"),
+                        Margin = new Thickness(2, 0, 2, 6),
+                        TextTrimming = TextTrimming.CharacterEllipsis
+                    });
+                }
             }
 
             // Scrollable preview box
@@ -2470,15 +2749,21 @@ namespace ZenWriteQuickAssist
 
             RenderLoading(label);
 
-            if (actionId == "write-reply" && _ctx != null && string.IsNullOrWhiteSpace(_ctx.ThreadContext) && _ctx.Hwnd != IntPtr.Zero)
+            if (actionId == "write-reply" && _ctx != null &&
+                string.IsNullOrWhiteSpace(_ctx.ThreadContext) &&
+                string.IsNullOrWhiteSpace(_ctx.WindowImageBase64) &&
+                _ctx.Hwnd != IntPtr.Zero)
             {
                 await Task.Run(() => ThreadContextReader.CaptureIntoContext(_ctx, _ctx.Hwnd, _ctx.SavedClipboardText, 1200));
                 if (mySeq != _requestSeq || !IsVisible) return;
                 prompt = GeminiEngine.BuildPrompt(actionId, draft, _ctx, customInstr, targetLang);
             }
 
+            bool hasChatContext = _ctx != null &&
+                (!string.IsNullOrWhiteSpace(_ctx.ThreadContext) || !string.IsNullOrWhiteSpace(_ctx.WindowImageBase64));
+
             if (actionId == "write-reply" &&
-                string.IsNullOrWhiteSpace(_ctx != null ? _ctx.ThreadContext : "") &&
+                !hasChatContext &&
                 string.IsNullOrWhiteSpace(draft) &&
                 string.IsNullOrWhiteSpace(customInstr))
             {
@@ -2486,12 +2771,16 @@ namespace ZenWriteQuickAssist
                 {
                     Ok = false,
                     Code = "NO_CHAT_CONTEXT",
-                    Error = "Couldn't read chat messages automatically from this window. Copy the incoming message (Ctrl+C) before pressing Alt+Q, or click Back to type a quick draft."
+                    Error = "Couldn't read chat messages automatically from this window. Copy the incoming message (Ctrl+C) and click Use clipboard, or click Back to type a quick draft."
                 });
                 return;
             }
 
-            AiResult res = await GeminiEngine.GenerateAsync(cfg, prompt, actionId == "grammar", regenerate);
+            string imgB64 = (actionId == "write-reply" && _ctx != null && string.IsNullOrWhiteSpace(_ctx.ThreadContext))
+                ? _ctx.WindowImageBase64
+                : null;
+            string imgMime = imgB64 != null ? _ctx.WindowImageMime : null;
+            AiResult res = await GeminiEngine.GenerateAsync(cfg, prompt, actionId == "grammar", regenerate, imgB64, imgMime);
             if (mySeq != _requestSeq || !IsVisible) return;
 
             if (res.Ok && cfg.InstantReplace && !regenerate)
@@ -2509,6 +2798,7 @@ namespace ZenWriteQuickAssist
             _applying = true;
             _requestSeq++;
             Hide();
+            ClearSensitiveSnapshot();
 
             TargetAppContext snap = _ctx;
             Task.Run(() =>
@@ -3461,6 +3751,11 @@ namespace ZenWriteQuickAssist
             SafeClipboard.TrySetText(sentinel);
 
             bool shouldReadThread = (ctx.Channel == "whatsapp" || ctx.Channel == "email" || ctx.Channel == "chat");
+            if (shouldReadThread)
+            {
+                // Capture unobscured RAM-only chat snapshot synchronously while fgHwnd is foreground (~15-40ms)
+                ThreadContextReader.CaptureWindowSnapshot(ctx, fgHwnd);
+            }
             Task threadReadTask = shouldReadThread
                 ? Task.Run(() => ThreadContextReader.CaptureIntoContext(ctx, fgHwnd, savedClip, 900))
                 : null;
@@ -3716,6 +4011,43 @@ namespace ZenWriteQuickAssist
                     throw new Exception("ParsePlainThreadLines failed");
                 }
                 results.Add("PASS: ThreadContextReader spatial bubble + plain-line parser & Write-a-reply prompt OK");
+
+                // 10. Visual JPEG encoder, non-hijack clipboard rule, and multimodal vision prompt
+                using (System.Drawing.Bitmap testBmp = new System.Drawing.Bitmap(1600, 900, System.Drawing.Imaging.PixelFormat.Format24bppRgb))
+                {
+                    using (System.Drawing.Graphics tg = System.Drawing.Graphics.FromImage(testBmp))
+                    {
+                        tg.Clear(System.Drawing.Color.FromArgb(18, 22, 24));
+                        using (System.Drawing.SolidBrush bubbleOut = new System.Drawing.SolidBrush(System.Drawing.Color.FromArgb(0, 92, 75)))
+                            tg.FillRectangle(bubbleOut, 980, 140, 480, 120);
+                        using (System.Drawing.SolidBrush bubbleIn = new System.Drawing.SolidBrush(System.Drawing.Color.FromArgb(32, 44, 51)))
+                            tg.FillRectangle(bubbleIn, 320, 320, 420, 90);
+                    }
+                    int jpgBytes;
+                    string jpgB64 = ThreadContextReader.EncodeBitmapToJpegBase64(testBmp, 1280, 80L, out jpgBytes);
+                    if (string.IsNullOrEmpty(jpgB64) || jpgBytes <= 500)
+                        throw new Exception("EncodeBitmapToJpegBase64 produced empty or tiny JPEG");
+                    byte[] decoded = Convert.FromBase64String(jpgB64);
+                    if (decoded.Length < 4 || decoded[0] != 0xFF || decoded[1] != 0xD8)
+                        throw new Exception("EncodeBitmapToJpegBase64 output does not start with JPEG SOI header");
+                }
+
+                TargetAppContext noHijackCtx = GeminiEngine.ClassifyWindow(IntPtr.Zero, "WhatsApp.Root", "WhatsApp");
+                ThreadContextReader.CaptureIntoContext(noHijackCtx, IntPtr.Zero, "Paddle-only", 100);
+                if (!string.IsNullOrEmpty(noHijackCtx.ThreadContext) || noHijackCtx.ThreadSource == "clipboard")
+                {
+                    throw new Exception("Stale clipboard hijack still triggered automatically");
+                }
+
+                TargetAppContext visCtx = GeminiEngine.ClassifyWindow(IntPtr.Zero, "WhatsApp.Root", "WhatsApp");
+                visCtx.WindowImageBase64 = "ZmFrZQ==";
+                visCtx.WindowImageMime = "image/jpeg";
+                string visPrompt = GeminiEngine.BuildPrompt("write-reply", "", visCtx, "", "");
+                if (!visPrompt.Contains("attached screenshot") || !visPrompt.Contains("sidebar"))
+                {
+                    throw new Exception("Multimodal vision write-reply prompt missing key instructions");
+                }
+                results.Add("PASS: Visual JPEG encoder, zero clipboard hijack & multimodal prompt OK");
 
                 File.WriteAllLines(System.IO.Path.Combine(System.IO.Path.GetTempPath(), "zenwrite-quickassist-selftest.log"), results.ToArray());
                 return 0;
