@@ -1,5 +1,5 @@
 // ZenWrite Web Editor Progressive Web App (PWA) Service Worker
-const CACHE_NAME = "zenwrite-editor-cache-v2.8.7";
+const CACHE_NAME = "zenwrite-editor-cache-v2.8.8";
 const STATIC_ASSETS = [
     "./",
     "./editor.html",

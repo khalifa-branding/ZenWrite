@@ -28,8 +28,8 @@ using System.Windows.Shapes;
 using Microsoft.Win32;
 using WinForms = System.Windows.Forms;
 
-[assembly: System.Reflection.AssemblyVersion("2.8.1.0")]
-[assembly: System.Reflection.AssemblyFileVersion("2.8.1.0")]
+[assembly: System.Reflection.AssemblyVersion("2.8.2.0")]
+[assembly: System.Reflection.AssemblyFileVersion("2.8.2.0")]
 [assembly: System.Reflection.AssemblyProduct("ZenWrite Quick Assist")]
 
 namespace ZenWriteQuickAssist
@@ -145,6 +145,44 @@ namespace ZenWriteQuickAssist
 
         [DllImport("user32.dll")]
         public static extern bool DestroyIcon(IntPtr hIcon);
+
+        public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+
+        [DllImport("user32.dll")]
+        public static extern bool EnumChildWindows(IntPtr hWndParent, EnumWindowsProc lpEnumFunc, IntPtr lParam);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        public static extern int GetClassName(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
+
+        public static List<IntPtr> FindWebViewChildHwnds(IntPtr parentHwnd)
+        {
+            List<IntPtr> renderHosts = new List<IntPtr>();
+            List<IntPtr> otherHosts = new List<IntPtr>();
+            if (parentHwnd == IntPtr.Zero) return renderHosts;
+            try
+            {
+                EnumChildWindows(parentHwnd, delegate(IntPtr child, IntPtr lParam)
+                {
+                    StringBuilder sb = new StringBuilder(128);
+                    GetClassName(child, sb, sb.Capacity);
+                    string cls = sb.ToString();
+                    if (cls.IndexOf("Chrome_RenderWidgetHostHWND", StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        renderHosts.Add(child);
+                    }
+                    else if (cls.IndexOf("Chrome_WidgetWin", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                             cls.IndexOf("WebView", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                             cls.IndexOf("Intermediate D3D Window", StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        otherHosts.Add(child);
+                    }
+                    return true;
+                }, IntPtr.Zero);
+            }
+            catch { }
+            renderHosts.AddRange(otherHosts);
+            return renderHosts;
+        }
 
         public static bool IsKeyDown(int vk)
         {
@@ -479,125 +517,437 @@ namespace ZenWriteQuickAssist
             return !string.IsNullOrEmpty(threadContext);
         }
 
+        public static bool ParsePlainThreadLines(
+            string rawText,
+            string capturedDraft,
+            out string threadContext,
+            out string threadSummary)
+        {
+            threadContext = "";
+            threadSummary = "";
+            if (string.IsNullOrWhiteSpace(rawText)) return false;
+
+            string capClean = CleanText(capturedDraft);
+            string[] rawLines = rawText.Split(new char[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+            List<string> kept = new List<string>();
+            for (int i = 0; i < rawLines.Length; i++)
+            {
+                string cleaned = CleanText(rawLines[i]);
+                if (IsNoiseText(cleaned)) continue;
+                if (!string.IsNullOrEmpty(capClean) && string.Equals(cleaned, capClean, StringComparison.OrdinalIgnoreCase)) continue;
+                if (kept.Count > 0 && string.Equals(kept[kept.Count - 1], cleaned, StringComparison.OrdinalIgnoreCase)) continue;
+                kept.Add(cleaned);
+            }
+            if (kept.Count == 0) return false;
+
+            int startIdx = Math.Max(0, kept.Count - 12);
+            List<string> recent = kept.GetRange(startIdx, kept.Count - startIdx);
+            string latest = recent[recent.Count - 1];
+            if (latest.Length > 420) latest = latest.Substring(0, 417) + "...";
+
+            StringBuilder sb = new StringBuilder();
+            sb.AppendLine("LATEST UNANSWERED INCOMING MESSAGE(S) TO REPLY TO:");
+            sb.Append("- ").AppendLine(latest);
+
+            if (recent.Count > 1)
+            {
+                sb.AppendLine();
+                sb.AppendLine("Recent conversation (oldest to newest):");
+                int totalChars = latest.Length;
+                for (int i = 0; i < recent.Count; i++)
+                {
+                    string item = recent[i];
+                    if (item.Length > 260) item = item.Substring(0, 257) + "...";
+                    if (totalChars + item.Length > 2200) break;
+                    sb.Append("- Msg: ").AppendLine(item);
+                    totalChars += item.Length;
+                }
+            }
+
+            threadContext = sb.ToString().Trim();
+            threadSummary = SummarizeLatest(recent[recent.Count - 1]);
+            return !string.IsNullOrEmpty(threadContext);
+        }
+
+        private static bool ScanElementWithCache(
+            UIA.AutomationElement scopeEl,
+            UIA.CacheRequest cacheReq,
+            UIA.Condition cond,
+            Rect winRect,
+            bool wideSplit,
+            double chatLeft,
+            double chatRight,
+            string capturedDraft,
+            bool reverseOrder,
+            int maxKeep,
+            Stopwatch sw,
+            int timeoutMs,
+            out string builtCtx,
+            out string builtSummary,
+            out int totalFound,
+            out int onscreenKept,
+            out int relaxedKept)
+        {
+            builtCtx = "";
+            builtSummary = "";
+            totalFound = 0;
+            onscreenKept = 0;
+            relaxedKept = 0;
+            if (scopeEl == null || sw.ElapsedMilliseconds >= timeoutMs) return false;
+
+            UIA.AutomationElementCollection found = null;
+            using (cacheReq.Activate())
+            {
+                found = scopeEl.FindAll(UIA.TreeScope.Descendants, cond);
+            }
+            if (found == null || found.Count == 0) return false;
+            totalFound = found.Count;
+
+            List<TextFragment> strictFrags = new List<TextFragment>();
+            List<TextFragment> relaxedFrags = new List<TextFragment>();
+            int start = reverseOrder ? (found.Count - 1) : 0;
+            int step = reverseOrder ? -1 : 1;
+
+            for (int i = start; reverseOrder ? (i >= 0) : (i < found.Count); i += step)
+            {
+                if (sw.ElapsedMilliseconds >= timeoutMs) break;
+                if (strictFrags.Count >= maxKeep) break;
+
+                try
+                {
+                    UIA.AutomationElement el = found[i];
+                    if (el.Cached.IsKeyboardFocusable && el.Cached.ControlType == UIA.ControlType.Edit) continue;
+
+                    Rect rect = el.Cached.BoundingRectangle;
+                    if (rect.IsEmpty || rect.Width <= 1 || rect.Height <= 1) continue;
+
+                    if (!winRect.IsEmpty)
+                    {
+                        if (rect.Top < winRect.Top + 60) continue;
+                        if (rect.Bottom > winRect.Bottom - 56) continue;
+                        if (wideSplit && rect.Left < chatLeft && rect.Width < winRect.Width * 0.45) continue;
+                    }
+
+                    string name = el.Cached.Name;
+                    if (string.IsNullOrWhiteSpace(name)) continue;
+
+                    TextFragment frag = new TextFragment
+                    {
+                        Text = name,
+                        Left = rect.Left,
+                        Top = rect.Top,
+                        Right = rect.Right,
+                        Bottom = rect.Bottom
+                    };
+
+                    if (!el.Cached.IsOffscreen)
+                    {
+                        strictFrags.Add(frag);
+                    }
+                    else if (relaxedFrags.Count < maxKeep)
+                    {
+                        relaxedFrags.Add(frag);
+                    }
+                }
+                catch { }
+            }
+
+            onscreenKept = strictFrags.Count;
+            relaxedKept = relaxedFrags.Count;
+
+            if (strictFrags.Count > 0 &&
+                BuildConversationFromFragments(strictFrags, chatLeft, chatRight, capturedDraft, out builtCtx, out builtSummary))
+            {
+                return true;
+            }
+            if (strictFrags.Count == 0 && relaxedFrags.Count > 0 &&
+                BuildConversationFromFragments(relaxedFrags, chatLeft, chatRight, capturedDraft, out builtCtx, out builtSummary))
+            {
+                return true;
+            }
+            return false;
+        }
+
+        private static string TryReadTextPattern(UIA.AutomationElement el)
+        {
+            if (el == null) return "";
+            try
+            {
+                object patObj;
+                if (el.TryGetCurrentPattern(UIA.TextPattern.Pattern, out patObj))
+                {
+                    UIA.TextPattern tp = patObj as UIA.TextPattern;
+                    if (tp != null && tp.DocumentRange != null)
+                    {
+                        return tp.DocumentRange.GetText(16000) ?? "";
+                    }
+                }
+            }
+            catch { }
+            return "";
+        }
+
+        private static void WriteDiagLog(
+            TargetAppContext ctx,
+            string strategy,
+            int totalFound,
+            int onscreenKept,
+            int relaxedKept,
+            int textPatternLen,
+            long elapsedMs,
+            string err)
+        {
+            try
+            {
+                string logPath = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "zenwrite-quickassist-reply.log");
+                string line = string.Format(
+                    "{0} | proc={1} | ch={2} | strat={3} | found={4} | on={5} | rel={6} | tpLen={7} | src={8} | ms={9} | err={10}",
+                    DateTime.UtcNow.ToString("o"),
+                    ctx != null ? (ctx.ProcessName ?? "") : "",
+                    ctx != null ? (ctx.Channel ?? "") : "",
+                    strategy ?? "none",
+                    totalFound,
+                    onscreenKept,
+                    relaxedKept,
+                    textPatternLen,
+                    ctx != null ? (ctx.ThreadSource ?? "") : "",
+                    elapsedMs,
+                    err ?? "");
+                File.AppendAllText(logPath, line + Environment.NewLine, Encoding.UTF8);
+            }
+            catch { }
+        }
+
         public static void CaptureIntoContext(TargetAppContext ctx, IntPtr hwnd, string savedClipboard, int timeoutMs)
         {
             if (ctx == null) return;
+            Stopwatch sw = Stopwatch.StartNew();
+            string diagStrategy = "none";
+            int diagFound = 0;
+            int diagOn = 0;
+            int diagRel = 0;
+            int diagTpLen = 0;
+            string diagErr = "";
+
             try
             {
                 if (hwnd != IntPtr.Zero)
                 {
-                    Stopwatch sw = Stopwatch.StartNew();
                     UIA.AutomationElement root = UIA.AutomationElement.FromHandle(hwnd);
+                    Rect winRect = Rect.Empty;
                     if (root != null)
                     {
-                        Rect winRect = Rect.Empty;
                         try { winRect = root.Current.BoundingRectangle; } catch { }
+                    }
 
-                        // Single-IPC CacheRequest penetrates deep WebView2/Chromium DOMs (WhatsApp Desktop, Chrome, Teams)
-                        UIA.CacheRequest cacheReq = new UIA.CacheRequest();
-                        cacheReq.TreeScope = UIA.TreeScope.Element;
-                        cacheReq.AutomationElementMode = UIA.AutomationElementMode.None;
-                        cacheReq.Add(UIA.AutomationElement.NameProperty);
-                        cacheReq.Add(UIA.AutomationElement.ControlTypeProperty);
-                        cacheReq.Add(UIA.AutomationElement.BoundingRectangleProperty);
-                        cacheReq.Add(UIA.AutomationElement.IsOffscreenProperty);
-                        cacheReq.Add(UIA.AutomationElement.IsKeyboardFocusableProperty);
+                    bool wideSplit = !winRect.IsEmpty && winRect.Width >= 680 &&
+                        (ctx.Channel == "whatsapp" || ctx.Channel == "chat" || ctx.Channel == "email");
+                    double chatLeft = wideSplit ? winRect.Left + (winRect.Width * 0.27) : (winRect.IsEmpty ? 0 : winRect.Left);
+                    double chatRight = winRect.IsEmpty ? 1200 : winRect.Right;
 
-                        UIA.AutomationElement searchRoot = root;
-                        try
+                    UIA.CacheRequest cacheReq = new UIA.CacheRequest();
+                    cacheReq.TreeScope = UIA.TreeScope.Element;
+                    cacheReq.AutomationElementMode = UIA.AutomationElementMode.None;
+                    cacheReq.Add(UIA.AutomationElement.NameProperty);
+                    cacheReq.Add(UIA.AutomationElement.ControlTypeProperty);
+                    cacheReq.Add(UIA.AutomationElement.BoundingRectangleProperty);
+                    cacheReq.Add(UIA.AutomationElement.IsOffscreenProperty);
+                    cacheReq.Add(UIA.AutomationElement.IsKeyboardFocusableProperty);
+
+                    UIA.Condition cond = new UIA.OrCondition(
+                        new UIA.PropertyCondition(UIA.AutomationElement.ControlTypeProperty, UIA.ControlType.Text),
+                        new UIA.PropertyCondition(UIA.AutomationElement.ControlTypeProperty, UIA.ControlType.ListItem));
+
+                    string builtCtx, builtSummary;
+                    int f, on, rel;
+                    bool resolved = false;
+
+                    // Strategy 1: Focused composer ancestor pane (isolates active right-hand chat column)
+                    UIA.AutomationElement focusedEl = null;
+                    try
+                    {
+                        focusedEl = UIA.AutomationElement.FocusedElement;
+                        if (focusedEl != null)
                         {
-                            UIA.AutomationElement docEl = root.FindFirst(
-                                UIA.TreeScope.Descendants,
-                                new UIA.PropertyCondition(UIA.AutomationElement.ControlTypeProperty, UIA.ControlType.Document));
-                            if (docEl != null) searchRoot = docEl;
-                        }
-                        catch { }
-
-                        if (sw.ElapsedMilliseconds < timeoutMs)
-                        {
-                            UIA.Condition cond = new UIA.OrCondition(
-                                new UIA.PropertyCondition(UIA.AutomationElement.ControlTypeProperty, UIA.ControlType.Text),
-                                new UIA.PropertyCondition(UIA.AutomationElement.ControlTypeProperty, UIA.ControlType.ListItem));
-
-                            UIA.AutomationElementCollection found = null;
-                            using (cacheReq.Activate())
+                            Rect focusRect = Rect.Empty;
+                            try { focusRect = focusedEl.Current.BoundingRectangle; } catch { }
+                            UIA.AutomationElement cur = focusedEl;
+                            UIA.AutomationElement chatPane = null;
+                            for (int hop = 0; hop < 14 && cur != null; hop++)
                             {
-                                found = searchRoot.FindAll(UIA.TreeScope.Descendants, cond);
+                                cur = UIA.TreeWalker.ControlViewWalker.GetParent(cur);
+                                if (cur == null) break;
+                                Rect r = Rect.Empty;
+                                try { r = cur.Current.BoundingRectangle; } catch { }
+                                if (r.IsEmpty) continue;
+                                double minH = winRect.IsEmpty ? 320 : winRect.Height * 0.55;
+                                double minW = Math.Max(300, focusRect.IsEmpty ? 300 : focusRect.Width * 0.85);
+                                bool rightSized = r.Height >= minH && r.Width >= minW;
+                                bool notWholeWideWin = winRect.IsEmpty || winRect.Width < 680 || r.Width <= winRect.Width * 0.85;
+                                if (rightSized && notWholeWideWin)
+                                {
+                                    chatPane = cur;
+                                    break;
+                                }
                             }
 
-                            if (found != null && found.Count > 0)
+                            if (chatPane != null)
                             {
-                                bool wideSplit = !winRect.IsEmpty && winRect.Width >= 680 &&
-                                    (ctx.Channel == "whatsapp" || ctx.Channel == "chat" || ctx.Channel == "email");
-                                double chatLeft = wideSplit ? winRect.Left + (winRect.Width * 0.27) : (winRect.IsEmpty ? 0 : winRect.Left);
-                                double chatRight = winRect.IsEmpty ? 1200 : winRect.Right;
-
-                                List<TextFragment> fragments = new List<TextFragment>();
-                                int limit = Math.Min(found.Count, 800);
-                                for (int i = 0; i < limit; i++)
-                                {
-                                    if (sw.ElapsedMilliseconds >= timeoutMs) break;
-                                    try
-                                    {
-                                        UIA.AutomationElement el = found[i];
-                                        if (el.Cached.IsOffscreen) continue;
-                                        if (el.Cached.IsKeyboardFocusable && el.Cached.ControlType == UIA.ControlType.Edit) continue;
-
-                                        Rect rect = el.Cached.BoundingRectangle;
-                                        if (rect.IsEmpty || rect.Width <= 1 || rect.Height <= 1) continue;
-
-                                        if (!winRect.IsEmpty)
-                                        {
-                                            // Skip top window/chat header and bottom compose bar
-                                            if (rect.Top < winRect.Top + 68) continue;
-                                            if (rect.Bottom > winRect.Bottom - 62) continue;
-                                            if (wideSplit && rect.Left < chatLeft && rect.Width < winRect.Width * 0.45) continue;
-                                        }
-
-                                        string name = el.Cached.Name;
-                                        if (string.IsNullOrWhiteSpace(name)) continue;
-
-                                        fragments.Add(new TextFragment
-                                        {
-                                            Text = name,
-                                            Left = rect.Left,
-                                            Top = rect.Top,
-                                            Right = rect.Right,
-                                            Bottom = rect.Bottom
-                                        });
-                                    }
-                                    catch { }
-                                }
-
-                                string builtCtx, builtSummary;
-                                if (BuildConversationFromFragments(fragments, chatLeft, chatRight, ctx.CapturedText, out builtCtx, out builtSummary))
+                                Rect paneRect = Rect.Empty;
+                                try { paneRect = chatPane.Current.BoundingRectangle; } catch { }
+                                double pLeft = paneRect.IsEmpty ? chatLeft : paneRect.Left;
+                                double pRight = paneRect.IsEmpty ? chatRight : paneRect.Right;
+                                if (ScanElementWithCache(
+                                    chatPane, cacheReq, cond, winRect, false, pLeft, pRight,
+                                    ctx.CapturedText, true, 200, sw, timeoutMs,
+                                    out builtCtx, out builtSummary, out f, out on, out rel))
                                 {
                                     ctx.ThreadContext = builtCtx;
                                     ctx.ThreadSummary = builtSummary;
                                     ctx.ThreadSource = "window";
-                                    return;
+                                    diagStrategy = "focused-pane";
+                                    diagFound = f; diagOn = on; diagRel = rel;
+                                    resolved = true;
                                 }
+                                else
+                                {
+                                    diagFound = Math.Max(diagFound, f);
+                                    diagOn = Math.Max(diagOn, on);
+                                    diagRel = Math.Max(diagRel, rel);
+                                }
+                            }
+                        }
+                    }
+                    catch (Exception ex1) { diagErr = "s1:" + ex1.GetType().Name; }
+
+                    // Strategy 2: WebView2 child HWNDs (Chrome_RenderWidgetHostHWND) -> largest Document -> root (reverse cached scan)
+                    List<UIA.AutomationElement> candidates = new List<UIA.AutomationElement>();
+                    List<string> candidateNames = new List<string>();
+                    List<UIA.AutomationElement> docList = new List<UIA.AutomationElement>();
+                    if (!resolved)
+                    {
+                        try
+                        {
+                            List<IntPtr> webChildren = Native.FindWebViewChildHwnds(hwnd);
+                            for (int i = 0; i < webChildren.Count; i++)
+                            {
+                                try
+                                {
+                                    UIA.AutomationElement childEl = UIA.AutomationElement.FromHandle(webChildren[i]);
+                                    if (childEl != null)
+                                    {
+                                        candidates.Add(childEl);
+                                        candidateNames.Add("webview-hwnd");
+                                    }
+                                }
+                                catch { }
+                            }
+                        }
+                        catch { }
+
+                        if (root != null && sw.ElapsedMilliseconds < timeoutMs)
+                        {
+                            try
+                            {
+                                UIA.AutomationElementCollection docs = root.FindAll(
+                                    UIA.TreeScope.Descendants,
+                                    new UIA.PropertyCondition(UIA.AutomationElement.ControlTypeProperty, UIA.ControlType.Document));
+                                if (docs != null && docs.Count > 0)
+                                {
+                                    for (int i = 0; i < docs.Count; i++) docList.Add(docs[i]);
+                                    docList.Sort(delegate(UIA.AutomationElement a, UIA.AutomationElement b)
+                                    {
+                                        double areaA = 0, areaB = 0;
+                                        try { Rect ra = a.Current.BoundingRectangle; if (!ra.IsEmpty) areaA = ra.Width * ra.Height; } catch { }
+                                        try { Rect rb = b.Current.BoundingRectangle; if (!rb.IsEmpty) areaB = rb.Width * rb.Height; } catch { }
+                                        return areaB.CompareTo(areaA);
+                                    });
+                                    for (int i = 0; i < docList.Count; i++)
+                                    {
+                                        candidates.Add(docList[i]);
+                                        candidateNames.Add("document");
+                                    }
+                                }
+                            }
+                            catch { }
+                            candidates.Add(root);
+                            candidateNames.Add("root-reverse");
+                        }
+
+                        for (int c = 0; c < candidates.Count && !resolved && sw.ElapsedMilliseconds < timeoutMs; c++)
+                        {
+                            try
+                            {
+                                if (ScanElementWithCache(
+                                    candidates[c], cacheReq, cond, winRect, wideSplit, chatLeft, chatRight,
+                                    ctx.CapturedText, true, 150, sw, timeoutMs,
+                                    out builtCtx, out builtSummary, out f, out on, out rel))
+                                {
+                                    ctx.ThreadContext = builtCtx;
+                                    ctx.ThreadSummary = builtSummary;
+                                    ctx.ThreadSource = "window";
+                                    diagStrategy = candidateNames[c];
+                                    diagFound = f; diagOn = on; diagRel = rel;
+                                    resolved = true;
+                                }
+                                else
+                                {
+                                    diagFound = Math.Max(diagFound, f);
+                                    diagOn = Math.Max(diagOn, on);
+                                    diagRel = Math.Max(diagRel, rel);
+                                }
+                            }
+                            catch (Exception ex2) { diagErr = "s2:" + ex2.GetType().Name; }
+                        }
+                    }
+
+                    // Strategy 3: UIA TextPattern direct document text extraction
+                    if (!resolved && sw.ElapsedMilliseconds < timeoutMs)
+                    {
+                        List<UIA.AutomationElement> tpTargets = new List<UIA.AutomationElement>();
+                        tpTargets.AddRange(docList);
+                        tpTargets.AddRange(candidates);
+                        if (focusedEl != null) tpTargets.Add(focusedEl);
+                        for (int t = 0; t < tpTargets.Count && sw.ElapsedMilliseconds < timeoutMs; t++)
+                        {
+                            string rawText = TryReadTextPattern(tpTargets[t]);
+                            if (rawText.Length > diagTpLen) diagTpLen = rawText.Length;
+                            if (ParsePlainThreadLines(rawText, ctx.CapturedText, out builtCtx, out builtSummary))
+                            {
+                                ctx.ThreadContext = builtCtx;
+                                ctx.ThreadSummary = builtSummary;
+                                ctx.ThreadSource = "window";
+                                diagStrategy = "text-pattern";
+                                resolved = true;
+                                break;
                             }
                         }
                     }
                 }
             }
-            catch
+            catch (Exception ex)
             {
-                // Best-effort UIA read; fall through to clipboard fallback cleanly
+                diagErr = "outer:" + ex.GetType().Name;
             }
 
-            string clipClean = CleanText(savedClipboard);
-            string capturedClean = CleanText(ctx.CapturedText);
-            if (!string.IsNullOrEmpty(clipClean) &&
-                clipClean.Length <= 1500 &&
-                !IsNoiseText(clipClean) &&
-                !string.Equals(clipClean, capturedClean, StringComparison.OrdinalIgnoreCase))
+            // Strategy 4: Clipboard fallback (copied message before hotkey)
+            if (string.IsNullOrEmpty(ctx.ThreadContext))
             {
-                ctx.ThreadContext = "LATEST UNANSWERED INCOMING MESSAGE(S) TO REPLY TO:\n- " + clipClean;
-                ctx.ThreadSummary = SummarizeLatest(clipClean);
-                ctx.ThreadSource = "clipboard";
+                string clipClean = CleanText(savedClipboard);
+                string capturedClean = CleanText(ctx.CapturedText);
+                if (!string.IsNullOrEmpty(clipClean) &&
+                    clipClean.Length <= 1500 &&
+                    !IsNoiseText(clipClean) &&
+                    !string.Equals(clipClean, capturedClean, StringComparison.OrdinalIgnoreCase))
+                {
+                    ctx.ThreadContext = "LATEST UNANSWERED INCOMING MESSAGE(S) TO REPLY TO:\n- " + clipClean;
+                    ctx.ThreadSummary = SummarizeLatest(clipClean);
+                    ctx.ThreadSource = "clipboard";
+                    diagStrategy = "clipboard";
+                }
             }
+
+            WriteDiagLog(ctx, diagStrategy, diagFound, diagOn, diagRel, diagTpLen, sw.ElapsedMilliseconds, diagErr);
         }
     }
 
@@ -1125,7 +1475,7 @@ namespace ZenWriteQuickAssist
 
     internal static class UpdateEngine
     {
-        public const string CurrentVersion = "2.8.1";
+        public const string CurrentVersion = "2.8.2";
         public const string ManifestUrl = "https://raw.githubusercontent.com/khalifa-branding/ZenWrite/main/desktop-assistant/version.json";
         private static readonly HttpClient UpdateHttp = new HttpClient { Timeout = TimeSpan.FromSeconds(12) };
 
@@ -3112,7 +3462,7 @@ namespace ZenWriteQuickAssist
 
             bool shouldReadThread = (ctx.Channel == "whatsapp" || ctx.Channel == "email" || ctx.Channel == "chat");
             Task threadReadTask = shouldReadThread
-                ? Task.Run(() => ThreadContextReader.CaptureIntoContext(ctx, fgHwnd, savedClip, 420))
+                ? Task.Run(() => ThreadContextReader.CaptureIntoContext(ctx, fgHwnd, savedClip, 900))
                 : null;
 
             Task.Run(() =>
@@ -3159,7 +3509,7 @@ namespace ZenWriteQuickAssist
 
                     if (threadReadTask != null)
                     {
-                        try { threadReadTask.Wait(350); } catch { }
+                        try { threadReadTask.Wait(450); } catch { }
                     }
 
                     // Restore original clipboard immediately so user never loses copied items
@@ -3358,7 +3708,14 @@ namespace ZenWriteQuickAssist
                 {
                     throw new Exception("WhatsApp write-reply prompt builder failed");
                 }
-                results.Add("PASS: ThreadContextReader spatial bubble attribution & Write-a-reply prompt OK");
+                string plainCtx, plainSummary;
+                if (!ThreadContextReader.ParsePlainThreadLines("Type a message\nHey can we reschedule?\n4:15 PM\nWorks for 6pm instead?", "", out plainCtx, out plainSummary) ||
+                    plainSummary != "Works for 6pm instead?" ||
+                    !plainCtx.Contains("Hey can we reschedule?"))
+                {
+                    throw new Exception("ParsePlainThreadLines failed");
+                }
+                results.Add("PASS: ThreadContextReader spatial bubble + plain-line parser & Write-a-reply prompt OK");
 
                 File.WriteAllLines(System.IO.Path.Combine(System.IO.Path.GetTempPath(), "zenwrite-quickassist-selftest.log"), results.ToArray());
                 return 0;

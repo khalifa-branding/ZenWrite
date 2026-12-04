@@ -1,8 +1,8 @@
 {
-  "version": "2.8.1",
+  "version": "2.8.2",
   "releasedAt": "2026-12-04",
-  "notes": "Upgraded Write a reply (R) with single-IPC WebView2 UI Automation for WhatsApp Desktop, incoming vs outgoing detection, and clear fallback guidance.",
+  "notes": "Upgraded Write a reply (R) with 4-strategy WhatsApp WebView2/UIA chat pane reader (focused-pane ancestor, reverse cached scan, TextPattern fallback, clipboard) plus structural diagnostics.",
   "exeUrl": "https://raw.githubusercontent.com/khalifa-branding/ZenWrite/main/desktop-assistant/ZenWriteQuickAssist.exe",
   "zipUrl": "https://github.com/khalifa-branding/ZenWrite/raw/main/ZenWrite-QuickAssist-Windows.zip",
-  "sha256": "9f40fd2a445bdbc27f6270e3ac0b00d2b6dbe55db158156b91b677852ade3a5d"
+  "sha256": "4064a61ec40db895a1d8dc0e70a7c49a34d32413c060db3fbe8798420c22fd8d"
 }
