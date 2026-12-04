@@ -386,10 +386,6 @@
             color: var(--accent-color);
         }
 
-        .zen-active .sidebar-edge-tab {
-            display: none !important;
-        }
-
         /* Menu Toggle Button Styling */
         .menu-toggle-btn {
             background: var(--bg-tertiary);
@@ -1503,198 +1499,6 @@
             display: flex;
             align-items: center;
             gap: 8px;
-        }
-
-        /* Zen Focus Mode (Zen Write & Zen Read) */
-        .zen-active .workspace-header,
-        .zen-active .workspace-footer,
-        .zen-active .pane-header,
-        .zen-active #paneResizer,
-        .zen-active .ai-drawer,
-        .zen-active .mobile-format-toolbar {
-            display: none !important;
-        }
-
-        .zen-active .sidebar:not(.hidden) {
-            position: fixed;
-            top: 0;
-            bottom: 0;
-            left: 0;
-            z-index: 950;
-            box-shadow: 0 12px 48px rgba(0, 0, 0, 0.45);
-        }
-
-        .zen-active .main-workspace {
-            padding: 0;
-            background-color: var(--editor-bg);
-        }
-
-        .zen-active.zen-write #previewPane {
-            display: none !important;
-        }
-
-        .zen-active.zen-write #editorPane {
-            display: flex !important;
-            flex: 1 1 100% !important;
-            max-width: 100% !important;
-        }
-
-        .zen-active.zen-write .editor-textarea-wrapper {
-            max-width: 760px;
-            width: 100%;
-            margin: 0 auto;
-        }
-
-        .zen-active.zen-write .editor-textarea {
-            padding: 56px 28px 80px;
-            font-size: 1.06rem;
-            line-height: 1.82;
-        }
-
-        .zen-active .line-numbers {
-            display: none !important;
-        }
-
-        .zen-active.zen-read #editorPane {
-            display: none !important;
-        }
-
-        .zen-active.zen-read #previewPane {
-            display: flex !important;
-            flex: 1 1 100% !important;
-            max-width: 100% !important;
-            border-left: none;
-        }
-
-        .zen-active.zen-read .preview-content {
-            max-width: 740px;
-            width: 100%;
-            margin: 0 auto;
-            padding: 56px 32px 84px;
-            font-size: 1.1rem;
-            line-height: 1.84;
-            box-sizing: border-box;
-        }
-
-        /* Auto-Fading Floating Zen HUD Pill & Whisper Stats */
-        .zen-hud {
-            position: fixed;
-            top: 18px;
-            right: 22px;
-            z-index: 999;
-            display: none;
-            align-items: center;
-            gap: 4px;
-            padding: 4px 6px;
-            border-radius: 22px;
-            background: var(--bg-secondary);
-            border: 1px solid var(--border-color);
-            box-shadow: 0 6px 24px var(--shadow-color);
-            backdrop-filter: blur(12px);
-            -webkit-backdrop-filter: blur(12px);
-            opacity: 0.62;
-            transition: opacity 0.25s ease, transform 0.25s ease;
-        }
-
-        .zen-active .zen-hud {
-            display: inline-flex;
-        }
-
-        .zen-hud:hover,
-        .zen-hud:focus-within {
-            opacity: 1;
-        }
-
-        .zen-active.zen-typing .zen-hud {
-            opacity: 0;
-            pointer-events: none;
-        }
-
-        .zen-hud-btn {
-            background: transparent;
-            border: 1px solid transparent;
-            color: var(--text-secondary);
-            font-family: 'Outfit', sans-serif;
-            font-size: 0.76rem;
-            font-weight: 500;
-            height: 28px;
-            padding: 0 10px;
-            border-radius: 16px;
-            display: inline-flex;
-            align-items: center;
-            gap: 5px;
-            cursor: pointer;
-            transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
-            white-space: nowrap;
-        }
-
-        .zen-hud-btn:hover {
-            background-color: var(--bg-tertiary);
-            color: var(--text-primary);
-        }
-
-        .zen-hud-btn.active {
-            background-color: var(--accent-glow);
-            color: var(--accent-color);
-            border-color: rgba(226, 184, 116, 0.35);
-            font-weight: 600;
-        }
-
-        .zen-hud-btn.icon-only {
-            padding: 0;
-            width: 28px;
-            justify-content: center;
-        }
-
-        .zen-hud-btn.copied {
-            background-color: var(--diff-ins-bg);
-            color: var(--diff-ins-text);
-        }
-
-        .zen-hud-btn.exit-btn:hover {
-            color: var(--text-primary);
-            border-color: var(--border-color);
-        }
-
-        .zen-hud-kbd {
-            font-family: 'Outfit', sans-serif;
-            font-size: 0.65rem;
-            padding: 1px 5px;
-            border-radius: 6px;
-            border: 1px solid var(--border-color);
-            color: var(--text-secondary);
-            opacity: 0.8;
-        }
-
-        .zen-hud-sep {
-            width: 1px;
-            height: 16px;
-            background-color: var(--border-color);
-            margin: 0 2px;
-        }
-
-        .zen-stats {
-            position: fixed;
-            bottom: 18px;
-            left: 24px;
-            z-index: 998;
-            display: none;
-            font-family: 'Outfit', sans-serif;
-            font-size: 0.76rem;
-            color: var(--text-secondary);
-            opacity: 0.42;
-            pointer-events: none;
-            transition: opacity 0.3s ease;
-        }
-
-        .zen-active .zen-stats {
-            display: inline-flex;
-            align-items: center;
-            gap: 8px;
-        }
-
-        .zen-active.zen-typing .zen-stats {
-            opacity: 0.14;
         }
 
         /* Floating AI Popover Button */
@@ -3272,9 +3076,6 @@
                 max-width: 320px;
                 font-size: 1.1rem;
             }
-            .zen-active .editor-textarea-wrapper {
-                max-width: 860px;
-            }
         }
 
         /* 2. Standard Laptops & Tablets Landscape (1025px - 1439px) */
@@ -3548,7 +3349,6 @@
             .header-actions #soundToggle,
             .header-actions #splitToggle,
             .header-actions #viewModeSwitcher,
-            .header-actions #zenToggle,
             .header-actions #headerCopyDropdown,
             .header-actions #aiDrawerToggle,
             .header-actions #settingsToggle {
@@ -3768,7 +3568,6 @@
             .workspace-footer, 
             #editorPane, 
             .pane-header, 
-            .exit-zen-btn, 
             .ai-floating-btn, 
             .ai-menu, 
             .ai-drawer, 
@@ -3913,7 +3712,6 @@
 
                 <button class="icon-btn" id="themeToggle" data-tooltip="Toggle Theme" aria-label="Toggle Light and Dark Theme" aria-pressed="false"><i class="ti ti-sun" aria-hidden="true"></i></button>
                 <button class="icon-btn" id="soundToggle" data-tooltip="Typewriter Sounds" aria-label="Toggle Typewriter Sound Effects" aria-pressed="true"><i class="ti ti-volume" aria-hidden="true"></i></button>
-                <button class="icon-btn" id="zenToggle" data-tooltip="Zen Focus Mode (Alt+Z)" aria-label="Toggle Zen Focus Mode" aria-pressed="false"><i class="ti ti-maximize" aria-hidden="true"></i></button>
                 <button class="icon-btn" id="settingsToggle" data-tooltip="Settings" aria-label="Open Application Settings"><i class="ti ti-settings" aria-hidden="true"></i></button>
                 <button class="icon-btn mobile-more-btn" id="mobileMoreBtn" data-tooltip="More Actions" aria-label="Open Quick Actions Menu"><i class="ti ti-dots" aria-hidden="true"></i></button>
             </div>
@@ -4154,33 +3952,6 @@
                 <span id="saveStatus" role="status" aria-live="polite"><i class="ti ti-cloud-check"></i> Saved locally</span>
             </div>
         </footer>
-
-        <!-- Auto-Fading Floating Zen Mode HUD -->
-        <div class="zen-hud" id="zenHud" role="toolbar" aria-label="Zen Focus Mode Controls">
-            <button type="button" class="zen-hud-btn active" id="zenWriteBtn" aria-pressed="true" title="Zen Writing Mode">
-                <i class="ti ti-edit" aria-hidden="true"></i> <span>Write</span>
-            </button>
-            <button type="button" class="zen-hud-btn" id="zenReadBtn" aria-pressed="false" title="Zen Reading Mode">
-                <i class="ti ti-book" aria-hidden="true"></i> <span>Read</span>
-            </button>
-            <div class="zen-hud-sep" role="separator"></div>
-            <button type="button" class="zen-hud-btn" id="zenCopyBtn" title="Copy Content" aria-label="Copy Content">
-                <i class="ti ti-copy" aria-hidden="true"></i> <span>Copy</span>
-            </button>
-            <button type="button" class="zen-hud-btn icon-only" id="zenSoundBtn" title="Toggle Typewriter Sounds" aria-label="Toggle Typewriter Sounds" aria-pressed="true">
-                <i class="ti ti-volume" aria-hidden="true"></i>
-            </button>
-            <button type="button" class="zen-hud-btn icon-only" id="zenFullscreenBtn" title="Toggle Browser Fullscreen" aria-label="Toggle Browser Fullscreen" aria-pressed="false">
-                <i class="ti ti-maximize" aria-hidden="true"></i>
-            </button>
-            <div class="zen-hud-sep" role="separator"></div>
-            <button type="button" class="zen-hud-btn exit-btn" id="exitZenBtn" title="Exit Zen Focus Mode (Esc)" aria-label="Exit Zen Focus Mode">
-                <i class="ti ti-x" aria-hidden="true"></i> <span>Exit</span> <kbd class="zen-hud-kbd">Esc</kbd>
-            </button>
-        </div>
-
-        <!-- Quiet Zen Word Counter -->
-        <div class="zen-stats" id="zenStats" aria-live="off">0 words · 0 min read</div>
 
         <!-- Floating Mobile Selection Action Pill -->
         <div class="mobile-selection-pill" id="mobileSelectionPill" role="toolbar" aria-label="Selection Actions">
@@ -4479,7 +4250,6 @@
             <button class="sheet-item-btn" id="sheetClearDocBtn" style="color: #EF4444;"><i class="ti ti-trash" aria-hidden="true" style="color: #EF4444;"></i> <span>Clear Text</span></button>
             <button class="sheet-item-btn" id="sheetThemeToggle"><i class="ti ti-sun" id="sheetThemeIcon" aria-hidden="true"></i> <span>Theme</span></button>
             <button class="sheet-item-btn" id="sheetSoundToggle"><i class="ti ti-volume" id="sheetSoundIcon" aria-hidden="true"></i> <span>Sounds</span></button>
-            <button class="sheet-item-btn" id="sheetZenToggle"><i class="ti ti-maximize" aria-hidden="true"></i> <span>Zen Mode</span></button>
             <button class="sheet-item-btn" id="sheetProofreadToggle"><i class="ti ti-checklist" aria-hidden="true"></i> <span>Proofread</span></button>
             <button class="sheet-item-btn" id="sheetExportBtn"><i class="ti ti-file-download" aria-hidden="true"></i> <span>Export</span></button>
             <button class="sheet-item-btn" id="sheetImportBtn"><i class="ti ti-file-upload" aria-hidden="true"></i> <span>Import</span></button>
@@ -4497,9 +4267,6 @@
         let soundEnabled = true;
         let viewMode = 'split'; // 'editor' | 'split' | 'preview'
         let previewEnabled = true;
-        let isZenMode = false;
-        let zenSubmode = 'write'; // 'write' | 'read'
-        let zenPreViewMode = 'split';
         let apiKey = '';
         let aiModel = 'auto';
         
@@ -4536,17 +4303,8 @@
         const paneResizer = document.getElementById('paneResizer');
         const editorContainer = document.querySelector('.editor-container');
         let editorSplitRatio = 0.5;
-        const zenToggle = document.getElementById('zenToggle');
         const aiDrawerToggle = document.getElementById('aiDrawerToggle');
         const settingsToggle = document.getElementById('settingsToggle');
-        const exitZenBtn = document.getElementById('exitZenBtn');
-        const zenHud = document.getElementById('zenHud');
-        const zenWriteBtn = document.getElementById('zenWriteBtn');
-        const zenReadBtn = document.getElementById('zenReadBtn');
-        const zenCopyBtn = document.getElementById('zenCopyBtn');
-        const zenSoundBtn = document.getElementById('zenSoundBtn');
-        const zenFullscreenBtn = document.getElementById('zenFullscreenBtn');
-        const zenStats = document.getElementById('zenStats');
 
         const docList = document.getElementById('docList');
         const newDocBtn = document.getElementById('newDocBtn');
@@ -5284,9 +5042,6 @@ Your 1-Click AI Transformation Canvas for everyday writing, drafts, and prompt e
                 splitToggle.classList.toggle('active', previewEnabled);
                 splitToggle.setAttribute('aria-pressed', String(previewEnabled));
             }
-            if (zenToggle) {
-                zenToggle.setAttribute('aria-pressed', String(isZenMode));
-            }
             if (aiDrawerToggle && aiDrawer) {
                 aiDrawerToggle.setAttribute('aria-pressed', String(!aiDrawer.classList.contains('hidden')));
             }
@@ -5328,8 +5083,7 @@ Your 1-Click AI Transformation Canvas for everyday writing, drafts, and prompt e
         function renderEditor() {
             const content = editorTextarea.value;
             const previewVisible = window.innerWidth <= 768
-                || (isZenMode && zenSubmode === 'read')
-                || (!isZenMode && viewMode !== 'editor' && previewPane && previewPane.style.display !== 'none');
+                || (viewMode !== 'editor' && previewPane && previewPane.style.display !== 'none');
             if (previewVisible && previewContent) {
                 previewContent.innerHTML = parseMarkdown(content);
             }
@@ -5347,10 +5101,6 @@ Your 1-Click AI Transformation Canvas for everyday writing, drafts, and prompt e
             }
             charCount.textContent = `Characters: ${chars}`;
             readTime.textContent = `Read Time: ${readingTime} min`;
-
-            if (zenStats) {
-                zenStats.textContent = `${words} ${words === 1 ? 'word' : 'words'} · ${readingTime} min read`;
-            }
 
             const mobileWordBadge = document.getElementById('mobileWordBadge');
             if (mobileWordBadge) {
@@ -6374,134 +6124,6 @@ Do not wrap the JSON output in markdown formatting (do not include \`\`\`json or
             };
         }
 
-        // Zen Focus Mode Controller (Zen Write + Zen Read + Auto-Fade HUD)
-        function updateZenUI() {
-            if (zenWriteBtn) {
-                const isWrite = zenSubmode === 'write';
-                zenWriteBtn.classList.toggle('active', isWrite);
-                zenWriteBtn.setAttribute('aria-pressed', String(isWrite));
-            }
-            if (zenReadBtn) {
-                const isRead = zenSubmode === 'read';
-                zenReadBtn.classList.toggle('active', isRead);
-                zenReadBtn.setAttribute('aria-pressed', String(isRead));
-            }
-            if (zenSoundBtn) {
-                zenSoundBtn.classList.toggle('active', soundEnabled);
-                zenSoundBtn.setAttribute('aria-pressed', String(soundEnabled));
-                const sIcon = zenSoundBtn.querySelector('i');
-                if (sIcon) sIcon.className = soundEnabled ? 'ti ti-volume' : 'ti ti-volume-3';
-            }
-            if (zenFullscreenBtn) {
-                const isFs = Boolean(document.fullscreenElement);
-                zenFullscreenBtn.classList.toggle('active', isFs);
-                zenFullscreenBtn.setAttribute('aria-pressed', String(isFs));
-                const fsIcon = zenFullscreenBtn.querySelector('i');
-                if (fsIcon) fsIcon.className = isFs ? 'ti ti-minimize' : 'ti ti-maximize';
-            }
-        }
-
-        function setZenSubmode(submode) {
-            if (submode !== 'write' && submode !== 'read') return;
-            zenSubmode = submode;
-            document.body.classList.toggle('zen-write', submode === 'write');
-            document.body.classList.toggle('zen-read', submode === 'read');
-            document.body.classList.remove('zen-typing');
-            updateZenUI();
-            if (submode === 'read') {
-                renderEditor();
-            } else if (editorTextarea) {
-                setTimeout(() => editorTextarea.focus(), 20);
-            }
-        }
-
-        function toggleZen(forceState) {
-            const targetState = typeof forceState === 'boolean' ? forceState : !isZenMode;
-            if (targetState === isZenMode) return;
-            isZenMode = targetState;
-
-            if (isZenMode) {
-                zenPreViewMode = viewMode;
-                if (aiDrawer) aiDrawer.classList.add('hidden');
-                if (sidebar) {
-                    sidebar.classList.add('hidden');
-                    if (menuToggle) menuToggle.setAttribute('aria-expanded', 'false');
-                }
-                zenSubmode = (viewMode === 'preview') ? 'read' : 'write';
-                document.body.classList.add('zen-active');
-                setZenSubmode(zenSubmode);
-                if (typeof announceA11y === 'function') {
-                    announceA11y(`Entered Zen ${zenSubmode === 'read' ? 'Reading' : 'Writing'} Mode. Press Escape to exit.`);
-                }
-            } else {
-                document.body.classList.remove('zen-active', 'zen-write', 'zen-read', 'zen-typing');
-                if (document.fullscreenElement && typeof document.exitFullscreen === 'function') {
-                    document.exitFullscreen().catch(() => {});
-                }
-                viewMode = zenPreViewMode || 'split';
-                previewEnabled = viewMode !== 'editor';
-                if (typeof announceA11y === 'function') announceA11y('Exited Zen Focus Mode.');
-            }
-
-            if (typeof updateUIState === 'function') updateUIState();
-            renderEditor();
-            if (typeof updateBackdropState === 'function') updateBackdropState();
-            if (typeof updateSidebarEdgeTabState === 'function') updateSidebarEdgeTabState();
-        }
-
-        if (zenToggle) zenToggle.onclick = () => toggleZen();
-        if (exitZenBtn) exitZenBtn.onclick = () => toggleZen(false);
-        if (zenWriteBtn) zenWriteBtn.onclick = () => setZenSubmode('write');
-        if (zenReadBtn) zenReadBtn.onclick = () => setZenSubmode('read');
-
-        if (zenCopyBtn) {
-            zenCopyBtn.addEventListener('mousedown', (e) => e.preventDefault());
-            zenCopyBtn.onclick = (e) => {
-                e.stopPropagation();
-                if (zenSubmode === 'read') {
-                    copyPreviewRichText(zenCopyBtn);
-                } else {
-                    copyMarkdownText(zenCopyBtn);
-                }
-            };
-        }
-
-        if (zenSoundBtn) {
-            zenSoundBtn.onclick = () => {
-                soundEnabled = !soundEnabled;
-                saveToLocalStorage();
-                updateUIState();
-                updateZenUI();
-            };
-        }
-
-        if (zenFullscreenBtn) {
-            zenFullscreenBtn.onclick = () => {
-                if (!document.fullscreenElement) {
-                    if (document.documentElement.requestFullscreen) {
-                        document.documentElement.requestFullscreen().catch(() => {});
-                    }
-                } else if (document.exitFullscreen) {
-                    document.exitFullscreen().catch(() => {});
-                }
-            };
-        }
-
-        document.addEventListener('fullscreenchange', updateZenUI);
-
-        if (editorTextarea) {
-            editorTextarea.addEventListener('input', () => {
-                if (isZenMode) document.body.classList.add('zen-typing');
-            });
-        }
-        document.addEventListener('mousemove', () => {
-            if (isZenMode && document.body.classList.contains('zen-typing')) {
-                document.body.classList.remove('zen-typing');
-            }
-        }, { passive: true });
-
-
-
         // Settings Toggle
         settingsToggle.onclick = () => {
             apiKeyInput.value = apiKey;
@@ -7474,7 +7096,6 @@ Do not wrap the JSON output in markdown formatting (do not include \`\`\`json or
         const sheetThemeIcon = document.getElementById('sheetThemeIcon');
         const sheetSoundToggle = document.getElementById('sheetSoundToggle');
         const sheetSoundIcon = document.getElementById('sheetSoundIcon');
-        const sheetZenToggle = document.getElementById('sheetZenToggle');
         const sheetProofreadToggle = document.getElementById('sheetProofreadToggle');
         const sheetExportBtn = document.getElementById('sheetExportBtn');
         const sheetImportBtn = document.getElementById('sheetImportBtn');
@@ -7496,14 +7117,6 @@ Do not wrap the JSON output in markdown formatting (do not include \`\`\`json or
                 if (sheetSoundIcon) {
                     sheetSoundIcon.className = soundEnabled ? 'ti ti-volume' : 'ti ti-volume-off';
                 }
-            };
-        }
-
-        if (sheetZenToggle) {
-            sheetZenToggle.onclick = () => {
-                if (mobileActionsSheet) mobileActionsSheet.classList.remove('active');
-                updateBackdropState();
-                toggleZen();
             };
         }
 
@@ -8346,16 +7959,6 @@ Do not wrap the JSON output in markdown formatting (do not include \`\`\`json or
                     return;
                 }
             }
-            if (e.altKey && !e.ctrlKey && !e.metaKey && e.key && e.key.toLowerCase() === 'z') {
-                e.preventDefault();
-                toggleZen();
-                return;
-            }
-            if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && e.key && e.key.toLowerCase() === 'f') {
-                e.preventDefault();
-                toggleZen();
-                return;
-            }
             if (e.altKey && !e.ctrlKey && !e.metaKey && ['1', '2', '3'].includes(e.key)) {
                 e.preventDefault();
                 if (e.key === '1') setViewMode('editor');
@@ -8379,39 +7982,28 @@ Do not wrap the JSON output in markdown formatting (do not include \`\`\`json or
             }
             if (e.key === 'Escape') {
                 const isElShown = (el) => Boolean(el && window.getComputedStyle(el).display !== 'none');
-                let dismissedOverlay = false;
                 if (isElShown(settingsModal)) {
                     closeModal(settingsModal);
-                    dismissedOverlay = true;
                 }
                 if (isElShown(diffModalOverlay)) {
                     closeModal(diffModalOverlay);
-                    dismissedOverlay = true;
                 }
                 if (isElShown(exportModal)) {
                     closeModal(exportModal);
-                    dismissedOverlay = true;
                 }
                 if (isElShown(customContextMenu)) {
                     customContextMenu.style.display = 'none';
-                    dismissedOverlay = true;
                 }
                 if (mobileActionsSheet && mobileActionsSheet.classList.contains('active')) {
                     mobileActionsSheet.classList.remove('active');
-                    dismissedOverlay = true;
                 }
                 if (aiDrawer && !aiDrawer.classList.contains('hidden')) {
                     aiDrawer.classList.add('hidden');
                     if (typeof updateUIState === 'function') updateUIState();
-                    dismissedOverlay = true;
                 }
-                if (sidebar && !sidebar.classList.contains('hidden') && (window.innerWidth <= 768 || isZenMode)) {
+                if (window.innerWidth <= 768 && sidebar && !sidebar.classList.contains('hidden')) {
                     sidebar.classList.add('hidden');
                     if (menuToggle) menuToggle.setAttribute('aria-expanded', 'false');
-                    dismissedOverlay = true;
-                }
-                if (!dismissedOverlay && isZenMode) {
-                    toggleZen(false);
                 }
                 if (typeof updateBackdropState === 'function') updateBackdropState();
             }
@@ -8439,7 +8031,7 @@ Do not wrap the JSON output in markdown formatting (do not include \`\`\`json or
         // Register Service Worker with instant update check
         if ('serviceWorker' in navigator) {
             window.addEventListener('load', () => {
-                navigator.serviceWorker.register('./sw.js?v=2.8.3', { updateViaCache: 'none' })
+                navigator.serviceWorker.register('./sw.js?v=2.8.4', { updateViaCache: 'none' })
                     .then((reg) => {
                         console.log('[ZenWrite PWA] Service Worker registered with scope:', reg.scope);
                         reg.update(); // Check for fresh worker immediately
