@@ -517,10 +517,21 @@ namespace ZenWriteQuickAssist
             }
             else if (channel == "antigravity")
             {
-                rules.AppendLine("Target platform: AI Coding & Agent Assistant prompt input (" + appName + ").");
-                rules.AppendLine("- Output crystal-clear, concise, actionable, unambiguous instructions that an AI agent can execute immediately without guessing.");
-                rules.AppendLine("- Preserve all file paths, code identifiers, error messages, and technical constraints from the user's text.");
-                rules.AppendLine("- Return ONLY the ready-to-send prompt text. No wrapper quotes, no 'Here is your prompt:' preamble.");
+                if (action == "clear-prompt")
+                {
+                    rules.AppendLine("Target platform: AI Coding & Agent Assistant prompt input (" + appName + ").");
+                    rules.AppendLine("- Output crystal-clear, concise, actionable, unambiguous instructions that an AI agent can execute immediately without guessing.");
+                    rules.AppendLine("- Always fix obvious everyday English spelling/phonetic typos first. Only preserve literal technical tokens that use clear code syntax (paths with '/' or '\\', file extensions, camelCase, snake_case, --flags, URLs, or `backticks`).");
+                    rules.AppendLine("- Never turn a misspelled everyday English word into a fake software/project name or invent unrelated nouns.");
+                    rules.AppendLine("- Return ONLY the ready-to-send prompt text. No wrapper quotes, no 'Here is your prompt:' preamble.");
+                }
+                else
+                {
+                    rules.AppendLine("Target platform: Chat message to an AI assistant (" + appName + ").");
+                    rules.AppendLine("- Always fix obvious everyday English spelling, phonetic, and fat-finger typos first (e.g., 'openio' -> 'opinion').");
+                    rules.AppendLine("- Only preserve literal code identifiers when they clearly use code syntax (paths with '/' or '\\', file extensions, camelCase, snake_case, --flags, or `backticks`). Never misinterpret a misspelled English word as a software project or library name, and never invent new subjects or commands.");
+                    rules.AppendLine("- Return ONLY the final ready-to-send text. No wrapper quotes, no preamble, no explanations.");
+                }
             }
             else
             {
@@ -533,10 +544,10 @@ namespace ZenWriteQuickAssist
             switch (action)
             {
                 case "improve":
-                    task = "Task: Improve this text so it is clear, natural, smooth, and well-written while preserving exact intent and voice.";
+                    task = "Task: Fix all spelling, phonetic typos, and grammar errors first, then lightly polish this text so it reads clearly and naturally while strictly preserving the user's exact meaning and intent. Do NOT invent new topics, software names, or words the user did not ask for.";
                     break;
                 case "grammar":
-                    task = "Task: Fix all spelling, grammar, punctuation, and phrasing errors while keeping exact meaning and tone intact.";
+                    task = "Task: Fix all spelling mistakes, phonetic/typing typos, grammar, and punctuation errors while keeping the exact intended meaning, words, and tone intact. Do NOT rewrite unnecessarily or invent new concepts.";
                     break;
                 case "rephrase":
                     task = "Task: Rephrase this text with fresh, polished wording while keeping the exact same meaning and key details.";
@@ -2327,6 +2338,10 @@ namespace ZenWriteQuickAssist
                 string agyPrompt = GeminiEngine.BuildPrompt("clear-prompt", "fix login bug add dark mode", agy, "", "");
                 if (!agyPrompt.Contains("AI Coding & Agent Assistant") || !agyPrompt.Contains("fix login bug add dark mode"))
                     throw new Exception("Antigravity prompt check failed");
+
+                string agyImprovePrompt = GeminiEngine.BuildPrompt("improve", "expert openio and proceed", agy, "", "");
+                if (!agyImprovePrompt.Contains("everyday English spelling") || agyImprovePrompt.Contains("execute immediately"))
+                    throw new Exception("Antigravity improve prompt typo-first guardrail failed");
 
                 string waPrompt = GeminiEngine.BuildPrompt("improve", "hey send files pls", wa, "", "");
                 if (!waPrompt.Contains("WhatsApp-native formatting") || !waPrompt.Contains("double asterisks (**bold**)"))
