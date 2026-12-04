@@ -30,6 +30,8 @@ $compileArgs = @(
     "/r:$wpf\PresentationFramework.dll",
     "/r:$wpf\PresentationCore.dll",
     "/r:$wpf\WindowsBase.dll",
+    "/r:$wpf\UIAutomationClient.dll",
+    "/r:$wpf\UIAutomationTypes.dll",
     "/r:$fx\System.Xaml.dll",
     "/r:$fx\System.Web.Extensions.dll",
     "/r:$fx\System.Net.Http.dll",

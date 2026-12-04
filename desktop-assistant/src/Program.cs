@@ -18,6 +18,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 using System.Windows;
+using UIA = System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
@@ -27,8 +28,8 @@ using System.Windows.Shapes;
 using Microsoft.Win32;
 using WinForms = System.Windows.Forms;
 
-[assembly: System.Reflection.AssemblyVersion("2.7.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("2.7.0.0")]
+[assembly: System.Reflection.AssemblyVersion("2.8.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("2.8.0.0")]
 [assembly: System.Reflection.AssemblyProduct("ZenWrite Quick Assist")]
 
 namespace ZenWriteQuickAssist
@@ -272,10 +273,217 @@ namespace ZenWriteQuickAssist
         public string Channel; // "antigravity", "whatsapp", "email", "chat", "general"
         public string AccentHex;
         public string CapturedText;
+        public string ThreadContext;
+        public string ThreadSummary;
+        public string ThreadSource; // "window", "clipboard", or ""
         public bool WasWholeBox;
         public string SavedClipboardText;
         public bool HadClipboardText;
         public Native.POINT CursorPos;
+    }
+
+    internal static class ThreadContextReader
+    {
+        private static readonly Regex TimeOnlyRx = new Regex(@"^(?:\d{1,2}:\d{2}(?:\s?[AP]M)?|\d{1,2}/\d{1,2}/\d{2,4})$", RegexOptions.IgnoreCase);
+        private static readonly Regex TrailingTimeRx = new Regex(@"(?:\s+\d{1,2}:\d{2}(?:\s?[AP]M)?)+$", RegexOptions.IgnoreCase);
+        private static readonly HashSet<string> NoiseLabels = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "type a message", "write a message", "message", "search", "search or start new chat",
+            "chats", "status", "channels", "communities", "calls", "archived",
+            "voice message", "attach", "emoji", "send", "online", "typing...",
+            "end-to-end encrypted", "click here for contact info", "unread", "all",
+            "favorites", "groups", "new chat", "menu", "settings", "profile",
+            "video call", "voice call", "audio call", "gif", "stickers", "reply",
+            "today", "yesterday", "just now", "delivered", "read", "seen"
+        };
+
+        public static string CleanText(string raw)
+        {
+            if (string.IsNullOrEmpty(raw)) return "";
+            string s = Regex.Replace(raw, @"[\u200B-\u200F\u202A-\u202E\uFEFF]", "");
+            s = Regex.Replace(s, @"\s+", " ").Trim();
+            s = TrailingTimeRx.Replace(s, "").Trim();
+            return s;
+        }
+
+        public static bool IsNoiseText(string text)
+        {
+            string s = CleanText(text);
+            if (string.IsNullOrEmpty(s) || s.Length <= 1) return true;
+            if (TimeOnlyRx.IsMatch(s)) return true;
+            if (NoiseLabels.Contains(s)) return true;
+            if (s.StartsWith("Search ", StringComparison.OrdinalIgnoreCase) && s.Length < 36) return true;
+            return false;
+        }
+
+        public static string SummarizeLatest(string text)
+        {
+            string clean = CleanText(text);
+            if (clean.Length <= 68) return clean;
+            return clean.Substring(0, 65).TrimEnd() + "...";
+        }
+
+        private static string TryReadElementText(UIA.AutomationElement el)
+        {
+            try
+            {
+                string name = el.Current.Name;
+                if (!string.IsNullOrWhiteSpace(name)) return name;
+            }
+            catch { }
+            try
+            {
+                object patObj;
+                if (el.TryGetCurrentPattern(UIA.ValuePattern.Pattern, out patObj))
+                {
+                    UIA.ValuePattern vp = patObj as UIA.ValuePattern;
+                    if (vp != null && !vp.Current.IsReadOnly) return "";
+                    if (vp != null && !string.IsNullOrWhiteSpace(vp.Current.Value)) return vp.Current.Value;
+                }
+            }
+            catch { }
+            return "";
+        }
+
+        public static void CaptureIntoContext(TargetAppContext ctx, IntPtr hwnd, string savedClipboard, int timeoutMs)
+        {
+            if (ctx == null) return;
+            try
+            {
+                if (hwnd != IntPtr.Zero)
+                {
+                    Stopwatch sw = Stopwatch.StartNew();
+                    UIA.AutomationElement root = UIA.AutomationElement.FromHandle(hwnd);
+                    if (root != null)
+                    {
+                        Rect winRect = Rect.Empty;
+                        try { winRect = root.Current.BoundingRectangle; } catch { }
+
+                        List<string> collected = new List<string>();
+                        int nodesVisited = 0;
+                        UIA.TreeWalker walker = UIA.TreeWalker.ControlViewWalker;
+                        WalkMessages(walker, root, 0, 18, ref nodesVisited, 450, sw, timeoutMs, winRect, ctx.Channel, collected);
+
+                        if (collected.Count > 0)
+                        {
+                            List<string> filtered = new List<string>();
+                            string capClean = CleanText(ctx.CapturedText);
+                            string prev = "";
+                            for (int i = 0; i < collected.Count; i++)
+                            {
+                                string msg = CleanText(collected[i]);
+                                if (IsNoiseText(msg)) continue;
+                                if (!string.IsNullOrEmpty(capClean) && string.Equals(msg, capClean, StringComparison.OrdinalIgnoreCase)) continue;
+                                if (string.Equals(msg, prev, StringComparison.OrdinalIgnoreCase)) continue;
+                                filtered.Add(msg);
+                                prev = msg;
+                            }
+
+                            if (filtered.Count > 0)
+                            {
+                                int startIdx = Math.Max(0, filtered.Count - 8);
+                                StringBuilder sb = new StringBuilder();
+                                int totalChars = 0;
+                                for (int i = startIdx; i < filtered.Count; i++)
+                                {
+                                    string item = filtered[i];
+                                    if (item.Length > 340) item = item.Substring(0, 337) + "...";
+                                    if (totalChars + item.Length > 1600 && sb.Length > 0) break;
+                                    sb.Append("- ").AppendLine(item);
+                                    totalChars += item.Length;
+                                }
+                                ctx.ThreadContext = sb.ToString().Trim();
+                                ctx.ThreadSummary = SummarizeLatest(filtered[filtered.Count - 1]);
+                                ctx.ThreadSource = "window";
+                                return;
+                            }
+                        }
+                    }
+                }
+            }
+            catch
+            {
+                // Best-effort UIA read; fall through to clipboard fallback cleanly
+            }
+
+            string clipClean = CleanText(savedClipboard);
+            string capturedClean = CleanText(ctx.CapturedText);
+            if (!string.IsNullOrEmpty(clipClean) &&
+                clipClean.Length <= 1500 &&
+                !IsNoiseText(clipClean) &&
+                !string.Equals(clipClean, capturedClean, StringComparison.OrdinalIgnoreCase))
+            {
+                ctx.ThreadContext = "- " + clipClean;
+                ctx.ThreadSummary = SummarizeLatest(clipClean);
+                ctx.ThreadSource = "clipboard";
+            }
+        }
+
+        private static void WalkMessages(
+            UIA.TreeWalker walker,
+            UIA.AutomationElement node,
+            int depth,
+            int maxDepth,
+            ref int nodesVisited,
+            int maxNodes,
+            Stopwatch sw,
+            int timeoutMs,
+            Rect winRect,
+            string channel,
+            List<string> outList)
+        {
+            if (node == null || depth > maxDepth || nodesVisited >= maxNodes || sw.ElapsedMilliseconds >= timeoutMs)
+            {
+                return;
+            }
+            nodesVisited++;
+
+            UIA.ControlType ct = null;
+            Rect rect = Rect.Empty;
+            bool isKeyboardFocusable = false;
+            try
+            {
+                ct = node.Current.ControlType;
+                rect = node.Current.BoundingRectangle;
+                isKeyboardFocusable = node.Current.IsKeyboardFocusable;
+            }
+            catch
+            {
+                return;
+            }
+
+            // Skip left chat-list pane and bottom composer bar in wide desktop chat windows
+            if (!winRect.IsEmpty && !rect.IsEmpty && winRect.Width >= 700 &&
+                (channel == "whatsapp" || channel == "chat" || channel == "email"))
+            {
+                if (rect.Left < winRect.Left + (winRect.Width * 0.27) && rect.Width < (winRect.Width * 0.45))
+                {
+                    return;
+                }
+                if (rect.Top > winRect.Bottom - 82 && rect.Height < 120)
+                {
+                    return;
+                }
+            }
+
+            bool isCandidate = (ct == UIA.ControlType.ListItem || ct == UIA.ControlType.Text || ct == UIA.ControlType.Document);
+            if (isCandidate && !(ct == UIA.ControlType.Edit && isKeyboardFocusable))
+            {
+                string txt = CleanText(TryReadElementText(node));
+                if (!string.IsNullOrEmpty(txt) && txt.Length >= 2 && !IsNoiseText(txt))
+                {
+                    outList.Add(txt);
+                }
+            }
+
+            UIA.AutomationElement child = null;
+            try { child = walker.GetFirstChild(node); } catch { }
+            while (child != null && nodesVisited < maxNodes && sw.ElapsedMilliseconds < timeoutMs)
+            {
+                WalkMessages(walker, child, depth + 1, maxDepth, ref nodesVisited, maxNodes, sw, timeoutMs, winRect, channel, outList);
+                try { child = walker.GetNextSibling(child); } catch { child = null; }
+            }
+        }
     }
 
     public class AiResult
@@ -544,9 +752,29 @@ namespace ZenWriteQuickAssist
                 rules.AppendLine("- Return ONLY the final text ready to paste directly into the typing box. No preamble, no quotes, no explanations.");
             }
 
+            string threadCtx = ctx != null ? (ctx.ThreadContext ?? "").Trim() : "";
+
             string task;
             switch (action)
             {
+                case "write-reply":
+                    if (threadCtx.Length > 0 && safeDraft.Length > 0 && safeCustom.Length > 0)
+                        task = "Task: Write a direct, context-aware reply to the conversation messages below, incorporating the user's rough draft and specific direction: \"" + safeCustom + "\". Address every concrete point or request raised; never output generic filler.";
+                    else if (threadCtx.Length > 0 && safeCustom.Length > 0)
+                        task = "Task: Write a direct, context-aware reply to the conversation messages below following the user's instruction: \"" + safeCustom + "\". Address every concrete point raised; never output generic filler.";
+                    else if (threadCtx.Length > 0 && safeDraft.Length > 0)
+                        task = "Task: Turn the user's rough draft into a clear, natural, ready-to-send reply directly answering the latest message(s) below.";
+                    else if (threadCtx.Length > 0)
+                        task = "Task: Write a natural, practical, context-aware reply that directly addresses EVERY specific point, question, or request in the latest incoming message(s) below without inventing fake URLs or unavailable facts. Never reply with generic filler like 'How can I help you today?'.";
+                    else if (safeDraft.Length > 0 && safeCustom.Length > 0)
+                        task = "Task: Expand and polish the user's draft into a clear, ready-to-send reply following this instruction: \"" + safeCustom + "\".";
+                    else if (safeDraft.Length > 0)
+                        task = "Task: Turn this rough note/draft into a clear, natural, ready-to-send reply.";
+                    else if (safeCustom.Length > 0)
+                        task = "Task: Write a ready-to-send reply following this exact instruction: \"" + safeCustom + "\".";
+                    else
+                        task = "Task: Write a short, polite, versatile check-in reply ready to customize.";
+                    break;
                 case "improve":
                     task = "Task: Fix all spelling, phonetic typos, and grammar errors first, then lightly polish this text so it reads clearly and naturally while strictly preserving the user's exact meaning and intent. Do NOT invent new topics, software names, or words the user did not ask for.";
                     break;
@@ -589,10 +817,18 @@ namespace ZenWriteQuickAssist
             full.AppendLine("You are ZenWrite AI, a fast inline typing assistant.");
             full.AppendLine();
             full.AppendLine(task);
+            if (action == "write-reply" && threadCtx.Length > 0)
+            {
+                full.AppendLine();
+                full.AppendLine("CONVERSATION / INCOMING MESSAGE CONTEXT (focus especially on the last item):");
+                full.AppendLine("\"\"\"");
+                full.AppendLine(threadCtx);
+                full.AppendLine("\"\"\"");
+            }
             if (safeDraft.Length > 0)
             {
                 full.AppendLine();
-                full.AppendLine("User's text:");
+                full.AppendLine(action == "write-reply" ? "User's rough reply draft:" : "User's text:");
                 full.AppendLine("\"\"\"");
                 full.AppendLine(safeDraft);
                 full.AppendLine("\"\"\"");
@@ -774,7 +1010,7 @@ namespace ZenWriteQuickAssist
 
     internal static class UpdateEngine
     {
-        public const string CurrentVersion = "2.7.0";
+        public const string CurrentVersion = "2.8.0";
         public const string ManifestUrl = "https://raw.githubusercontent.com/khalifa-branding/ZenWrite/main/desktop-assistant/version.json";
         private static readonly HttpClient UpdateHttp = new HttpClient { Timeout = TimeSpan.FromSeconds(12) };
 
@@ -1145,11 +1381,18 @@ namespace ZenWriteQuickAssist
             PreviewKeyDown += OnPreviewKeyDown;
         }
 
+        private static bool SupportsWriteReply(TargetAppContext ctx)
+        {
+            return ctx == null || ctx.Channel != "antigravity";
+        }
+
         public void ShowForContext(TargetAppContext ctx)
         {
             _ctx = ctx;
             _showTranslate = false;
-            _showCustom = string.IsNullOrWhiteSpace(ctx.CapturedText);
+            bool hasText = !string.IsNullOrWhiteSpace(ctx.CapturedText);
+            bool hasThread = !string.IsNullOrWhiteSpace(ctx.ThreadContext);
+            _showCustom = !hasText && !hasThread;
             _activeAction = null;
             _activeActionLabel = null;
             _activeResult = null;
@@ -1164,7 +1407,7 @@ namespace ZenWriteQuickAssist
             Activate();
             Focus();
 
-            // If typing field is empty, auto-focus the quick-draft input immediately!
+            // Auto-focus Quick draft when empty and no incoming thread was detected
             if (_showCustom)
             {
                 Dispatcher.BeginInvoke(new Action(FocusCustomInput), System.Windows.Threading.DispatcherPriority.Input);
@@ -1256,6 +1499,12 @@ namespace ZenWriteQuickAssist
             if (_currentMode == "menu")
             {
                 bool hasText = _ctx != null && !string.IsNullOrWhiteSpace(_ctx.CapturedText);
+                if (e.Key == Key.R && SupportsWriteReply(_ctx))
+                {
+                    e.Handled = true;
+                    RunAction("write-reply", "Write a reply", "", "", false);
+                    return;
+                }
                 string digit = KeyToDigit(e.Key);
                 if (digit != null)
                 {
@@ -1389,6 +1638,18 @@ namespace ZenWriteQuickAssist
             header.Children.Add(titleRow);
             _rootPanel.Children.Add(header);
 
+            bool hasThread = _ctx != null && !string.IsNullOrWhiteSpace(_ctx.ThreadContext);
+            if (SupportsWriteReply(_ctx))
+            {
+                System.Windows.Controls.Button replyRow = MakeMenuRow(
+                    "Write a reply",
+                    "R",
+                    true,
+                    hasThread || !hasText);
+                replyRow.Click += (s, e) => RunAction("write-reply", "Write a reply", "", "", false);
+                _rootPanel.Children.Add(replyRow);
+            }
+
             // Core 8 Quick Actions
             for (int i = 0; i < CoreItems.Length; i++)
             {
@@ -1494,14 +1755,28 @@ namespace ZenWriteQuickAssist
             }
 
             // Footer hint
+            string footerText;
+            if (!string.IsNullOrWhiteSpace(_ctx != null ? _ctx.ThreadSummary : ""))
+            {
+                string srcTag = (_ctx.ThreadSource == "clipboard") ? "Clipboard" : "Chat";
+                footerText = "Press R to reply  \u00B7  " + srcTag + ": " + _ctx.ThreadSummary;
+            }
+            else if (hasText)
+            {
+                footerText = "Press R or 1-9  \u00B7  " + (_ctx.WasWholeBox ? "Full box captured" : "Selection captured");
+            }
+            else
+            {
+                footerText = "Click Write a reply or type a quick draft & press Enter";
+            }
             TextBlock footerHint = new TextBlock
             {
-                Text = hasText
-                    ? "Press 1-9 or click  \u00B7  " + (_ctx.WasWholeBox ? "Full box captured" : "Selection captured")
-                    : "Box empty \u2014 type what you want to write & press Enter",
+                Text = footerText,
                 FontSize = 10.5,
                 Foreground = BrushFromHex("#6E7781"),
-                Margin = new Thickness(16, 4, 16, 10)
+                Margin = new Thickness(16, 4, 16, 10),
+                MaxWidth = 285,
+                TextTrimming = TextTrimming.CharacterEllipsis
             };
             _rootPanel.Children.Add(footerHint);
         }
@@ -1594,6 +1869,18 @@ namespace ZenWriteQuickAssist
 
             _activeResult = res.Text;
 
+            if (_activeAction == "write-reply" && _ctx != null && !string.IsNullOrWhiteSpace(_ctx.ThreadSummary))
+            {
+                body.Children.Add(new TextBlock
+                {
+                    Text = "Replying to: " + _ctx.ThreadSummary,
+                    FontSize = 11,
+                    Foreground = BrushFromHex("#8B949E"),
+                    Margin = new Thickness(2, 0, 2, 6),
+                    TextTrimming = TextTrimming.CharacterEllipsis
+                });
+            }
+
             // Scrollable preview box
             ScrollViewer sv = new ScrollViewer
             {
@@ -1636,7 +1923,9 @@ namespace ZenWriteQuickAssist
                 Margin = new Thickness(0, 0, 0, 10),
                 ToolTip = "Type a refinement (e.g. shorter, friendlier) and press Enter"
             };
-            string refinePlaceholder = "Refine (e.g. shorter, more direct) + Enter...";
+            string refinePlaceholder = (_activeAction == "write-reply")
+                ? "Add note (e.g. say yes, send by 5pm) + Enter..."
+                : "Refine (e.g. shorter, more direct) + Enter...";
             refineBox.Text = refinePlaceholder;
             refineBox.Foreground = BrushFromHex("#6E7781");
             refineBox.GotFocus += (s, e) =>
@@ -1662,7 +1951,14 @@ namespace ZenWriteQuickAssist
                     e.Handled = true;
                     string note = (refineBox.Text ?? "").Trim();
                     if (note.Length == 0 || note == refinePlaceholder) return;
-                    RunAction("custom", "Refined", note, "", true, _activeResult);
+                    if (_activeAction == "write-reply")
+                    {
+                        RunAction("write-reply", "Write a reply", note, "", true);
+                    }
+                    else
+                    {
+                        RunAction("custom", "Refined", note, "", true, _activeResult);
+                    }
                 }
             };
             body.Children.Add(refineBox);
@@ -2678,6 +2974,11 @@ namespace ZenWriteQuickAssist
             string sentinel = "__ZW_SENTINEL_" + Guid.NewGuid().ToString("N");
             SafeClipboard.TrySetText(sentinel);
 
+            bool shouldReadThread = (ctx.Channel == "whatsapp" || ctx.Channel == "email" || ctx.Channel == "chat");
+            Task threadReadTask = shouldReadThread
+                ? Task.Run(() => ThreadContextReader.CaptureIntoContext(ctx, fgHwnd, savedClip, 420))
+                : null;
+
             Task.Run(() =>
             {
                 try
@@ -2718,6 +3019,11 @@ namespace ZenWriteQuickAssist
                             ctx.CapturedText = "";
                             ctx.WasWholeBox = false;
                         }
+                    }
+
+                    if (threadReadTask != null)
+                    {
+                        try { threadReadTask.Wait(180); } catch { }
                     }
 
                     // Restore original clipboard immediately so user never loses copied items
@@ -2877,13 +3183,29 @@ namespace ZenWriteQuickAssist
                 {
                     throw new Exception("UpdateEngine.IsTrustedDownloadUrl security policy check failed");
                 }
-                string sampleManifest = "{\"version\":\"2.8.0\",\"releasedAt\":\"2026-12-05\",\"notes\":\"Bug fixes\",\"exeUrl\":\"https://raw.githubusercontent.com/khalifa-branding/ZenWrite/main/desktop-assistant/ZenWriteQuickAssist.exe\",\"sha256\":\"abc123\"}";
+                string sampleManifest = "{\"version\":\"2.9.0\",\"releasedAt\":\"2026-12-05\",\"notes\":\"Bug fixes\",\"exeUrl\":\"https://raw.githubusercontent.com/khalifa-branding/ZenWrite/main/desktop-assistant/ZenWriteQuickAssist.exe\",\"sha256\":\"abc123\"}";
                 UpdateInfo parsed = UpdateEngine.ParseUpdateManifest(sampleManifest);
-                if (!parsed.IsUpdateAvailable || parsed.Version != "2.8.0" || parsed.Sha256 != "abc123")
+                if (!parsed.IsUpdateAvailable || parsed.Version != "2.9.0" || parsed.Sha256 != "abc123")
                 {
                     throw new Exception("UpdateEngine.ParseUpdateManifest failed");
                 }
                 results.Add("PASS: UpdateEngine version check, URL security guard & manifest parser OK");
+
+                // 9. Auto-reply context reader & prompt builder
+                if (!ThreadContextReader.IsNoiseText("10:42 AM") ||
+                    !ThreadContextReader.IsNoiseText("Type a message") ||
+                    ThreadContextReader.IsNoiseText("Can you share the PDF by 5pm?"))
+                {
+                    throw new Exception("ThreadContextReader.IsNoiseText filter failed");
+                }
+                wa.ThreadContext = "- Can you share the PDF by 5pm?";
+                wa.ThreadSummary = "Can you share the PDF by 5pm?";
+                string waReplyPrompt = GeminiEngine.BuildPrompt("write-reply", "", wa, "", "");
+                if (!waReplyPrompt.Contains("Can you share the PDF by 5pm?") || !waReplyPrompt.Contains("WhatsApp-native formatting"))
+                {
+                    throw new Exception("WhatsApp write-reply prompt builder failed");
+                }
+                results.Add("PASS: ThreadContextReader & Write-a-reply prompt builder OK");
 
                 File.WriteAllLines(System.IO.Path.Combine(System.IO.Path.GetTempPath(), "zenwrite-quickassist-selftest.log"), results.ToArray());
                 return 0;
