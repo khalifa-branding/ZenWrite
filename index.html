@@ -338,54 +338,6 @@
             overflow: hidden;
         }
 
-        /* Left Edge Expand Tab (Hint for Collapsed Sidebar) */
-        .sidebar-edge-tab {
-            position: fixed;
-            left: 0;
-            top: 50%;
-            transform: translateY(-50%) translateX(0);
-            background: var(--bg-secondary);
-            border: 1px solid var(--border-color);
-            border-left: none;
-            border-radius: 0 10px 10px 0;
-            padding: 10px 5px;
-            color: var(--accent-color);
-            cursor: pointer;
-            z-index: 15;
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-            gap: 6px;
-            box-shadow: 2px 4px 16px rgba(0, 0, 0, 0.25);
-            transition: transform 0.22s cubic-bezier(0.16, 1, 0.3, 1), background-color 0.15s ease, padding 0.15s ease, opacity 0.2s ease;
-            font-family: 'Outfit', sans-serif;
-            font-size: 0.72rem;
-            font-weight: 600;
-            letter-spacing: 0.5px;
-            user-select: none;
-            touch-action: manipulation;
-        }
-
-        .sidebar-edge-tab:hover {
-            background: var(--accent-glow);
-            padding-right: 8px;
-            transform: translateY(-50%) translateX(2px);
-        }
-
-        .sidebar-edge-tab .edge-tab-text {
-            writing-mode: vertical-rl;
-            text-orientation: mixed;
-            transform: rotate(180deg);
-            color: var(--text-secondary);
-            font-size: 0.68rem;
-            letter-spacing: 1px;
-            text-transform: uppercase;
-        }
-
-        .sidebar-edge-tab:hover .edge-tab-text {
-            color: var(--accent-color);
-        }
-
         /* Menu Toggle Button Styling */
         .menu-toggle-btn {
             background: var(--bg-tertiary);
@@ -3347,9 +3299,7 @@
 
             .header-actions #themeToggle,
             .header-actions #soundToggle,
-            .header-actions #splitToggle,
             .header-actions #viewModeSwitcher,
-            .header-actions #headerCopyDropdown,
             .header-actions #aiDrawerToggle,
             .header-actions #settingsToggle {
                 display: none !important;
@@ -3656,12 +3606,6 @@
             </a>
         </div>
     </aside>
-
-    <!-- Left Gutter Expand Handle (Visible when Sidebar is Collapsed) -->
-    <button type="button" class="sidebar-edge-tab" id="sidebarEdgeTab" data-tooltip="Open Documents (Ctrl+\)" aria-label="Open Documents Sidebar">
-        <i class="ti ti-chevron-right" aria-hidden="true"></i>
-        <span class="edge-tab-text">Docs</span>
-    </button>
 
     <!-- Main Workspace -->
     <main class="main-workspace" id="mainWorkspace">
@@ -4292,7 +4236,6 @@
         const menuToggle = document.getElementById('menuToggle');
         const themeToggle = document.getElementById('themeToggle');
         const soundToggle = document.getElementById('soundToggle');
-        const splitToggle = document.getElementById('splitToggle');
         const viewModeSwitcher = document.getElementById('viewModeSwitcher');
         const viewModeEditorBtn = document.getElementById('viewModeEditorBtn');
         const viewModeSplitBtn = document.getElementById('viewModeSplitBtn');
@@ -5037,10 +4980,6 @@ Your 1-Click AI Transformation Canvas for everyday writing, drafts, and prompt e
                 previewExpEl.setAttribute('aria-label', isExpanded ? 'Restore Split View' : 'Expand Reading Mode');
                 const icon = previewExpEl.querySelector('i');
                 if (icon) icon.className = isExpanded ? 'ti ti-arrows-minimize' : 'ti ti-arrows-maximize';
-            }
-            if (splitToggle) {
-                splitToggle.classList.toggle('active', previewEnabled);
-                splitToggle.setAttribute('aria-pressed', String(previewEnabled));
             }
             if (aiDrawerToggle && aiDrawer) {
                 aiDrawerToggle.setAttribute('aria-pressed', String(!aiDrawer.classList.contains('hidden')));
@@ -6022,12 +5961,6 @@ Do not wrap the JSON output in markdown formatting (do not include \`\`\`json or
             }
         }
 
-        if (splitToggle) {
-            splitToggle.onclick = () => {
-                setViewMode(viewMode === 'split' ? 'editor' : 'split');
-            };
-        }
-
         if (viewModeSwitcher) {
             viewModeSwitcher.querySelectorAll('[data-view-mode]').forEach(btn => {
                 btn.onclick = () => {
@@ -6571,28 +6504,7 @@ Do not wrap the JSON output in markdown formatting (do not include \`\`\`json or
         const closeActionsSheet = document.getElementById('closeActionsSheet');
         const mobileMoreBtn = document.getElementById('mobileMoreBtn');
 
-        const sidebarEdgeTab = document.getElementById('sidebarEdgeTab');
-
-        function updateSidebarEdgeTabState() {
-            if (!sidebarEdgeTab) return;
-            sidebarEdgeTab.style.transform = 'translateY(-50%) translateX(-100%)';
-            sidebarEdgeTab.style.opacity = '0';
-            sidebarEdgeTab.style.pointerEvents = 'none';
-        }
-
-        if (sidebarEdgeTab) {
-            sidebarEdgeTab.onclick = () => {
-                if (sidebar) {
-                    sidebar.classList.remove('hidden');
-                    if (menuToggle) menuToggle.setAttribute('aria-expanded', 'true');
-                    updateBackdropState();
-                    if (navigator.vibrate) navigator.vibrate(10);
-                }
-            };
-        }
-
         function updateBackdropState() {
-            updateSidebarEdgeTabState();
             if (window.innerWidth <= 768) {
                 const sidebarOpen = sidebar && !sidebar.classList.contains('hidden');
                 const aiOpen = aiDrawer && !aiDrawer.classList.contains('hidden');
@@ -8031,7 +7943,7 @@ Do not wrap the JSON output in markdown formatting (do not include \`\`\`json or
         // Register Service Worker with instant update check
         if ('serviceWorker' in navigator) {
             window.addEventListener('load', () => {
-                navigator.serviceWorker.register('./sw.js?v=2.8.4', { updateViaCache: 'none' })
+                navigator.serviceWorker.register('./sw.js?v=2.8.5', { updateViaCache: 'none' })
                     .then((reg) => {
                         console.log('[ZenWrite PWA] Service Worker registered with scope:', reg.scope);
                         reg.update(); // Check for fresh worker immediately
@@ -8902,7 +8814,6 @@ Do not wrap the JSON output in markdown formatting (do not include \`\`\`json or
                 if (previewPane) previewPane.style.display = '';
             }
             if (typeof updateBackdropState === 'function') updateBackdropState();
-            if (typeof updateSidebarEdgeTabState === 'function') updateSidebarEdgeTabState();
         };
 
     </script>

@@ -8,9 +8,49 @@
  */
 
 const { execFileSync, spawnSync } = require('child_process');
-const fs = require('fs');
 const path = require('path');
 const readline = require('readline');
+
+/**
+ * @typedef {Object} ShipOptions
+ * @property {boolean} yes
+ * @property {boolean} dryRun
+ * @property {boolean} deployOnly
+ * @property {string} message
+ * @property {string} deployCmd
+ * @property {boolean} help
+ */
+
+/**
+ * @typedef {Object} CommandResult
+ * @property {boolean} ok
+ * @property {string} stdout
+ * @property {string} stderr
+ * @property {number} [status]
+ * @property {string} [error]
+ */
+
+/**
+ * @typedef {Object} FileChange
+ * @property {string} status
+ * @property {string} file
+ */
+
+/**
+ * @typedef {Object} GitHubRepo
+ * @property {string} owner
+ * @property {string} repo
+ */
+
+/**
+ * @typedef {Object} ShipResult
+ * @property {'help'|'clean'|'dry-run'|'shipped'|'deployed'} status
+ * @property {string} [branch]
+ * @property {string} [remote]
+ * @property {string} [commit]
+ * @property {string} [message]
+ * @property {string} [deployTarget]
+ */
 
 function printHelp() {
     console.log(`
@@ -35,13 +75,19 @@ Environment Variables:
 `.trim());
 }
 
+/**
+ * Parses CLI flags into a strongly shaped ShipOptions object.
+ * @param {string[]} argv
+ * @returns {ShipOptions}
+ */
 function parseArgs(argv) {
+    /** @type {ShipOptions} */
     const opts = {
         yes: false,
         dryRun: false,
         deployOnly: false,
         message: '',
-        deployCmd: process.env.DEPLOY_CMD || '',
+        deployCmd: (process.env.DEPLOY_CMD || '').trim(),
         help: false
     };
 
@@ -59,16 +105,32 @@ function parseArgs(argv) {
             if (i + 1 >= argv.length) {
                 abortStep('Argument Parsing', `Flag "${arg}" requires a commit message value.`);
             }
-            opts.message = argv[++i].trim();
+            const val = argv[++i].trim();
+            if (!val) {
+                abortStep('Argument Parsing', `Flag "${arg}" cannot be empty.`);
+            }
+            opts.message = val;
         } else if (arg.startsWith('--message=')) {
-            opts.message = arg.slice('--message='.length).trim();
+            const val = arg.slice('--message='.length).trim();
+            if (!val) {
+                abortStep('Argument Parsing', 'Flag "--message=" cannot be empty.');
+            }
+            opts.message = val;
         } else if (arg === '--deploy-cmd') {
             if (i + 1 >= argv.length) {
                 abortStep('Argument Parsing', 'Flag "--deploy-cmd" requires a command string.');
             }
-            opts.deployCmd = argv[++i].trim();
+            const val = argv[++i].trim();
+            if (!val) {
+                abortStep('Argument Parsing', 'Flag "--deploy-cmd" cannot be empty.');
+            }
+            opts.deployCmd = val;
         } else if (arg.startsWith('--deploy-cmd=')) {
-            opts.deployCmd = arg.slice('--deploy-cmd='.length).trim();
+            const val = arg.slice('--deploy-cmd='.length).trim();
+            if (!val) {
+                abortStep('Argument Parsing', 'Flag "--deploy-cmd=" cannot be empty.');
+            }
+            opts.deployCmd = val;
         } else {
             abortStep('Argument Parsing', `Unknown option "${arg}". Run with --help for usage.`);
         }
@@ -76,6 +138,13 @@ function parseArgs(argv) {
     return opts;
 }
 
+/**
+ * Terminates execution cleanly on failure without running subsequent pipeline steps.
+ * @param {string} stepName
+ * @param {string} reason
+ * @param {string} [details]
+ * @returns {never}
+ */
 function abortStep(stepName, reason, details = '') {
     console.error(`\n[ABORTED] Step "${stepName}" failed: ${reason}`);
     if (details && details.trim()) {
@@ -84,6 +153,14 @@ function abortStep(stepName, reason, details = '') {
     process.exit(1);
 }
 
+/**
+ * Executes a binary with argument array (no shell interpolation).
+ * @param {string} bin
+ * @param {string[]} args
+ * @param {string} stepName
+ * @param {{ allowFailure?: boolean, inheritStdio?: boolean, trim?: boolean }} [options]
+ * @returns {CommandResult}
+ */
 function runCmd(bin, args, stepName, { allowFailure = false, inheritStdio = false, trim = true } = {}) {
     try {
         const output = execFileSync(bin, args, {
@@ -103,6 +180,12 @@ function runCmd(bin, args, stepName, { allowFailure = false, inheritStdio = fals
     }
 }
 
+/**
+ * Executes a shell command for custom deployment pipelines and aborts on non-zero exit.
+ * @param {string} cmd
+ * @param {string} stepName
+ * @returns {void}
+ */
 function runShell(cmd, stepName) {
     const res = spawnSync(cmd, {
         shell: true,
@@ -117,6 +200,11 @@ function runShell(cmd, stepName) {
     }
 }
 
+/**
+ * Checks whether a file path appears to store credentials or private keys.
+ * @param {string} filePath
+ * @returns {boolean}
+ */
 function isSensitiveFilename(filePath) {
     const base = path.basename(filePath).toLowerCase();
     if (base === '.env' || (base.startsWith('.env.') && base !== '.env.example')) return true;
@@ -127,7 +215,12 @@ function isSensitiveFilename(filePath) {
     return false;
 }
 
+/**
+ * @param {string} porcelainOutput
+ * @returns {FileChange[]}
+ */
 function parsePorcelainStatus(porcelainOutput) {
+    /** @type {FileChange[]} */
     const entries = [];
     for (const line of porcelainOutput.split(/\r?\n/)) {
         if (!line.trim()) continue;
@@ -146,7 +239,12 @@ function parsePorcelainStatus(porcelainOutput) {
     return entries;
 }
 
+/**
+ * @param {string} output
+ * @returns {FileChange[]}
+ */
 function parseNameStatus(output) {
+    /** @type {FileChange[]} */
     const entries = [];
     for (const line of output.split(/\r?\n/)) {
         if (!line.trim()) continue;
@@ -158,6 +256,11 @@ function parseNameStatus(output) {
     return entries;
 }
 
+/**
+ * Infers a Conventional Commit scope from repository paths.
+ * @param {string[]} files
+ * @returns {string}
+ */
 function inferScope(files) {
     const scopes = new Set();
     for (const f of files) {
@@ -177,6 +280,12 @@ function inferScope(files) {
     return [...scopes].slice(0, 2).join(',');
 }
 
+/**
+ * Generates an offline deterministic Conventional Commit line from file diffs.
+ * @param {FileChange[]} entries
+ * @param {string} numstatOutput
+ * @returns {string}
+ */
 function generateDeterministicCommitMessage(entries, numstatOutput) {
     const files = entries.map(e => e.file);
     const scope = inferScope(files);
@@ -215,7 +324,6 @@ function generateDeterministicCommitMessage(entries, numstatOutput) {
     let actionVerb = 'update';
     if (hasAdds && entries.every(e => e.status === 'A')) actionVerb = 'add';
     else if (allDeletes) actionVerb = 'remove';
-    else if (type === 'docs') actionVerb = 'update';
 
     let subjectDetail = shortNames.join(', ');
     if (extraCount > 0) {
@@ -226,6 +334,13 @@ function generateDeterministicCommitMessage(entries, numstatOutput) {
     return header.length <= 72 ? header : `${header.slice(0, 69)}...`;
 }
 
+/**
+ * Optionally refines the commit summary via Gemini when GEMINI_API_KEY is configured.
+ * @param {FileChange[]} entries
+ * @param {string} diffSummary
+ * @param {string} fallbackMsg
+ * @returns {Promise<string>}
+ */
 async function maybeGenerateGeminiCommitMessage(entries, diffSummary, fallbackMsg) {
     const apiKey = (process.env.GEMINI_API_KEY || '').trim();
     if (!apiKey) return fallbackMsg;
@@ -279,6 +394,11 @@ async function maybeGenerateGeminiCommitMessage(entries, diffSummary, fallbackMs
     return fallbackMsg;
 }
 
+/**
+ * Prompts the interactive TTY user once and closes the readline stream cleanly.
+ * @param {string} promptText
+ * @returns {Promise<string>}
+ */
 function askQuestion(promptText) {
     const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
     return new Promise(resolve => {
@@ -289,16 +409,31 @@ function askQuestion(promptText) {
     });
 }
 
+/**
+ * Parses `owner` and `repo` from an HTTPS or SSH GitHub remote URL.
+ * @param {string} remoteUrl
+ * @returns {GitHubRepo|null}
+ */
 function parseGitHubRepoFromRemote(remoteUrl) {
-    const m = remoteUrl.match(/github\.com[:/]([^/]+)\/([^/.]+?)(?:\.git)?$/i);
+    if (!remoteUrl || typeof remoteUrl !== 'string') return null;
+    const m = remoteUrl.trim().match(/github\.com[:/]([^/]+)\/([^/.]+?)(?:\.git)?$/i);
     if (!m) return null;
     return { owner: m[1], repo: m[2] };
 }
 
+/**
+ * @param {number} ms
+ * @returns {Promise<void>}
+ */
 function sleep(ms) {
     return new Promise(resolve => setTimeout(resolve, ms));
 }
 
+/**
+ * Verifies live HTTP availability with a 10s request timeout.
+ * @param {string} url
+ * @returns {Promise<{ ok: boolean, status: number|string }>}
+ */
 async function verifyHttpOk(url) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 10000);
@@ -312,13 +447,19 @@ async function verifyHttpOk(url) {
     }
 }
 
-async function deployViaGitHubPages(headSha) {
+/**
+ * Triggers, polls, and HTTP-verifies a GitHub Pages deployment for `headSha`.
+ * @param {string} headSha
+ * @param {string} [remoteName]
+ * @returns {Promise<string>}
+ */
+async function deployViaGitHubPages(headSha, remoteName = 'origin') {
     console.log('\n[5/5] Triggering & verifying GitHub Pages deployment...');
 
-    const remoteUrlRes = runCmd('git', ['remote', 'get-url', 'origin'], 'Deploy Pre-flight');
+    const remoteUrlRes = runCmd('git', ['remote', 'get-url', remoteName], 'Deploy Pre-flight');
     const ghRepo = parseGitHubRepoFromRemote(remoteUrlRes.stdout);
     if (!ghRepo) {
-        abortStep('Deploy', `Remote "origin" (${remoteUrlRes.stdout}) is not a GitHub repository. Pass --deploy-cmd "<cmd>" instead.`);
+        abortStep('Deploy', `Remote "${remoteName}" (${remoteUrlRes.stdout}) is not a GitHub repository. Pass --deploy-cmd "<cmd>" instead.`);
     }
 
     const ghCheck = runCmd('gh', ['auth', 'status'], 'Deploy Auth', { allowFailure: true });
@@ -376,13 +517,18 @@ async function deployViaGitHubPages(headSha) {
         abortStep('Deploy Healthcheck', `Live URL ${liveUrl} returned non-OK status: ${health.status}`);
     }
     console.log(` -> Live site verified: ${liveUrl} (HTTP ${health.status})`);
+    return liveUrl;
 }
 
-async function main() {
-    const opts = parseArgs(process.argv.slice(2));
+/**
+ * Executes the full git stage -> commit -> push -> deploy pipeline.
+ * @param {ShipOptions} opts
+ * @returns {Promise<ShipResult>}
+ */
+async function runShip(opts) {
     if (opts.help) {
         printHelp();
-        return;
+        return { status: 'help' };
     }
 
     // 1. Pre-flight repository checks
@@ -399,28 +545,30 @@ async function main() {
 
     const upstreamRes = runCmd('git', ['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}'], 'Git Upstream', { allowFailure: true });
     const hasUpstream = upstreamRes.ok && Boolean(upstreamRes.stdout);
-    const pushTargetLabel = hasUpstream ? upstreamRes.stdout : `origin/${branch} (new upstream)`;
+    const remoteName = hasUpstream ? upstreamRes.stdout.split('/')[0] : 'origin';
+    const pushTargetLabel = hasUpstream ? upstreamRes.stdout : `${remoteName}/${branch} (new upstream)`;
 
     if (opts.deployOnly) {
         const headSha = runCmd('git', ['rev-parse', 'HEAD'], 'Git HEAD').stdout;
         if (opts.dryRun) {
             console.log(`[DRY-RUN] Would run deploy-only for ${branch} (${headSha.slice(0, 7)}).`);
-            return;
+            return { status: 'dry-run', branch, remote: pushTargetLabel, commit: headSha };
         }
+        let deployTarget = opts.deployCmd;
         if (opts.deployCmd) {
             console.log(`\n[5/5] Running custom deploy command: ${opts.deployCmd}`);
             runShell(opts.deployCmd, 'Deploy');
         } else {
-            await deployViaGitHubPages(headSha);
+            deployTarget = await deployViaGitHubPages(headSha, remoteName);
         }
         console.log('\nDone.');
-        return;
+        return { status: 'deployed', branch, remote: pushTargetLabel, commit: headSha, deployTarget };
     }
 
     const rawStatus = runCmd('git', ['status', '--porcelain', '-uall'], 'Git Status', { trim: false }).stdout;
     if (!rawStatus.trim()) {
         console.log(`Working tree is clean on branch "${branch}". Nothing to commit or push.`);
-        return;
+        return { status: 'clean', branch, remote: pushTargetLabel };
     }
 
     // 2. Stage files (`git add .`) and validate safety
@@ -443,7 +591,7 @@ async function main() {
 
     if (stagedEntries.length === 0) {
         console.log('No staged changes detected after `git add .`. Exiting safely.');
-        return;
+        return { status: 'clean', branch, remote: pushTargetLabel };
     }
 
     const flaggedSecrets = stagedEntries.map(e => e.file).filter(isSensitiveFilename);
@@ -470,18 +618,22 @@ async function main() {
 
     if (opts.dryRun) {
         console.log('\n[DRY-RUN] No git commit, push, or deployment executed.');
-        return;
+        return { status: 'dry-run', branch, remote: pushTargetLabel, message: commitMsg };
     }
 
     if (!opts.yes && process.stdin.isTTY) {
         const ans = await askQuestion('\nProceed with commit, push, and deploy? [Y/e(dit)/n]: ');
         const lower = ans.toLowerCase();
         if (lower === 'n' || lower === 'no') {
+            runCmd('git', ['reset'], 'Git Unstage', { allowFailure: true });
             abortStep('Confirmation', 'Aborted by user before commit.');
         }
         if (lower === 'e' || lower === 'edit') {
             const edited = await askQuestion('Enter commit message: ');
-            if (!edited) abortStep('Confirmation', 'Commit message cannot be empty.');
+            if (!edited) {
+                runCmd('git', ['reset'], 'Git Unstage', { allowFailure: true });
+                abortStep('Confirmation', 'Commit message cannot be empty.');
+            }
             commitMsg = edited;
         }
     }
@@ -495,20 +647,35 @@ async function main() {
     if (hasUpstream) {
         runCmd('git', ['push'], 'Git Push', { inheritStdio: true });
     } else {
-        runCmd('git', ['push', '-u', 'origin', branch], 'Git Push', { inheritStdio: true });
+        runCmd('git', ['push', '-u', remoteName, branch], 'Git Push', { inheritStdio: true });
     }
 
     // 5. Trigger & verify deploy
+    let deployTarget = opts.deployCmd;
     if (opts.deployCmd) {
         console.log(`\n[5/5] Running custom deploy command: ${opts.deployCmd}`);
         runShell(opts.deployCmd, 'Deploy');
     } else {
-        await deployViaGitHubPages(headSha);
+        deployTarget = await deployViaGitHubPages(headSha, remoteName);
     }
 
     console.log(`\n[SUCCESS] Commit ${headSha.slice(0, 7)} committed, pushed, and deployed cleanly.`);
+    return { status: 'shipped', branch, remote: pushTargetLabel, commit: headSha, message: commitMsg, deployTarget };
 }
 
-main().catch(err => {
-    abortStep('Unhandled Error', err && err.message ? err.message : String(err));
-});
+if (require.main === module) {
+    runShip(parseArgs(process.argv.slice(2))).catch(err => {
+        abortStep('Unhandled Error', err && err.message ? err.message : String(err));
+    });
+}
+
+module.exports = {
+    parseArgs,
+    isSensitiveFilename,
+    parsePorcelainStatus,
+    parseNameStatus,
+    inferScope,
+    generateDeterministicCommitMessage,
+    parseGitHubRepoFromRemote,
+    runShip
+};
