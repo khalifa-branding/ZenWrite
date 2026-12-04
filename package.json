@@ -4,7 +4,10 @@
   "description": "Password-protected ZenWrite server for Railway & Cloud deployment",
   "main": "server.js",
   "scripts": {
-    "start": "node server.js"
+    "start": "node server.js",
+    "ship": "node scripts/ship.js",
+    "ship:auto": "node scripts/ship.js --yes",
+    "ship:dry": "node scripts/ship.js --dry-run"
   },
   "engines": {
     "node": ">=18.0.0"
