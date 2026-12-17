@@ -23,7 +23,7 @@ A lightweight, native Windows global quick-typing AI assistant that works direct
 - **`5`** — Make it longer
 - **`6`** — Make it friendlier
 - **`7`** — Make it more formal
-- **`8`** — **Clear AI Prompt** *(turns rough shorthand into crisp, actionable instructions for Antigravity)*
+- **`8`** — **Turn into AI prompt** *(turns rough shorthand into crisp, actionable instructions for Antigravity)*
 - **`C`** — Expand **Change case** *(instant offline `lowercase`, `UPPERCASE`, `Title Case`, `Sentence case`)*
 - **`9`** — Translate (8 languages)
 - **`0`** — Quick Draft / Custom instruction *(works even when the typing box is empty)*

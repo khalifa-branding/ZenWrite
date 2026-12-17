@@ -28,8 +28,8 @@ using System.Windows.Shapes;
 using Microsoft.Win32;
 using WinForms = System.Windows.Forms;
 
-[assembly: System.Reflection.AssemblyVersion("2.8.5.0")]
-[assembly: System.Reflection.AssemblyFileVersion("2.8.5.0")]
+[assembly: System.Reflection.AssemblyVersion("2.8.6.0")]
+[assembly: System.Reflection.AssemblyFileVersion("2.8.6.0")]
 [assembly: System.Reflection.AssemblyProduct("ZenWrite Quick Assist")]
 
 namespace ZenWriteQuickAssist
@@ -1927,7 +1927,7 @@ namespace ZenWriteQuickAssist
 
     internal static class UpdateEngine
     {
-        public const string CurrentVersion = "2.8.5";
+        public const string CurrentVersion = "2.8.6";
         public const string ManifestUrl = "https://raw.githubusercontent.com/khalifa-branding/ZenWrite/main/desktop-assistant/version.json";
         private static readonly HttpClient UpdateHttp = new HttpClient { Timeout = TimeSpan.FromSeconds(12) };
 
@@ -2309,7 +2309,7 @@ namespace ZenWriteQuickAssist
             new MenuItemDef { KeyHint = "5", Id = "longer", Label = "Make it longer", RequiresText = true },
             new MenuItemDef { KeyHint = "6", Id = "friendlier", Label = "Make it friendlier", RequiresText = true },
             new MenuItemDef { KeyHint = "7", Id = "formal", Label = "Make it more formal", RequiresText = true },
-            new MenuItemDef { KeyHint = "8", Id = "clear-prompt", Label = "Clear AI Prompt", RequiresText = true }
+            new MenuItemDef { KeyHint = "8", Id = "clear-prompt", Label = "Turn into AI prompt", RequiresText = true }
         };
 
         // Pure helpers exposed for unit testing keyboard wrap & disabled-skip logic

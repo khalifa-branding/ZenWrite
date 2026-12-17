@@ -1,8 +1,8 @@
 {
-  "version": "2.8.5",
+  "version": "2.8.6",
   "releasedAt": "2026-12-17",
-  "notes": "Added instant offline Change Case (lowercase, UPPERCASE, Title Case, Sentence case) via expandable 'C' menu with arrow-navigable chips in Windows Quick Assist (0ms replace) and synced to Web Editor.",
+  "notes": "Renamed option 8 from 'Clear AI Prompt' to 'Turn into AI prompt' for clarity (builds on offline Change Case and full keyboard control).",
   "exeUrl": "https://raw.githubusercontent.com/khalifa-branding/ZenWrite/main/desktop-assistant/ZenWriteQuickAssist.exe",
   "zipUrl": "https://github.com/khalifa-branding/ZenWrite/raw/main/ZenWrite-QuickAssist-Windows.zip",
-  "sha256": "b5ce2981f679cf1774ccc9f3572c3bb13338fc7a8bcd0f7c7e7ddc779c8e91ec"
+  "sha256": "f15a7839714a81991f5e9b8f4577ba919187113b6ea65e9dbb056a4ba4afb48e"
 }
