@@ -7,7 +7,15 @@ A lightweight, native Windows global quick-typing AI assistant that works direct
 2. In **Settings**, paste your Gemini API key (or multiple comma-separated keys for auto-failover) and click **Save Settings**.
 3. Click inside **Antigravity's typing field** (or any desktop app), type rough text (or leave it empty for a quick draft), and press **`Alt + Q`** (configurable in Settings).
 
-## Keyboard Shortcuts Inside the Quick Menu
+## Keyboard Controls Inside the Quick Menu
+
+### Main Menu
+- **`↑` / `↓`** or **`Tab` / `Shift+Tab`** — Move selection up/down (automatically wraps and skips disabled items)
+- **`Home` / `End`** — Jump to the first or last enabled option
+- **`Enter` / `Space`** — Run the highlighted option
+- **`→`** — Expand **Translate** (entering the language grid) or **Custom instruction...** (focusing the input)
+- **`←`** — Collapse an open sub-panel
+- **`R`** — **Write a reply** *(WhatsApp Desktop, Gmail, Outlook, Slack, Teams & chat apps)*
 - **`1`** — Improve my message
 - **`2`** — Fix spelling and grammar
 - **`3`** — Rephrase
@@ -18,10 +26,23 @@ A lightweight, native Windows global quick-typing AI assistant that works direct
 - **`8`** — **Clear AI Prompt** *(turns rough shorthand into crisp, actionable instructions for Antigravity)*
 - **`9`** — Translate (8 languages)
 - **`0`** — Quick Draft / Custom instruction *(works even when the typing box is empty)*
-- **`Enter`** — Insert / Replace directly into the typing box
+- **`Esc`** (or press **`Alt + Q`** again) — Collapse sub-panel or close and return cursor cleanly
+
+### Translate Language Chips
+- **`←` / `→` / `↑` / `↓`** or **`Tab` / `Shift+Tab`** — Navigate the 2D language chip grid (`↑` at top or `↓` at bottom steps back out into the menu)
+- **`Enter` / `Space`** — Translate immediately
+- **`Backspace` / `Esc`** — Collapse back to the main menu
+
+### Result Preview & Loading
+- **`←` / `→`** or **`Tab` / `Shift+Tab`** — Switch focus between **Retry**, **Copy**, and **Replace / Insert** (and **Use clipboard** when shown)
+- **`Enter` / `Space`** — Trigger the focused action button (defaults to **Replace / Insert**)
+- **`↑` / `↓` / `PageUp` / `PageDown`** — Scroll preview text (`↓` at bottom or **`/`** jumps into the **Refine** box; `↑` / `↓` / `Esc` returns to action buttons)
+- **`Backspace`** (or **`←`** while loading) — Return to main menu / cancel in-flight request
 - **`R`** — Retry / Regenerate
 - **`C`** — Copy result
-- **`Esc`** — Cancel and return cursor cleanly
+
+### Settings Dialog
+- **`Tab` / `Shift+Tab`** + arrows inside dropdowns, **`Enter`** saves, **`Esc`** closes dropdown first then dialog
 
 ## Privacy & Settings
 - Settings and API keys are stored locally at `%APPDATA%\ZenWrite\quick-assist.json` (never inside the repository).

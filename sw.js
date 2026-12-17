@@ -1,5 +1,5 @@
 // ZenWrite Progressive Web App (PWA) Service Worker
-const CACHE_NAME = "zenwrite-cache-v2.8.9";
+const CACHE_NAME = "zenwrite-cache-v2.8.10";
 const STATIC_ASSETS = [
     "./",
     "./index.html",
@@ -54,8 +54,8 @@ self.addEventListener("fetch", (event) => {
         return;
     }
 
-    // Only handle GET requests
-    if (event.request.method !== "GET") {
+    // Only handle GET requests (and never cache downloadable zip archives)
+    if (event.request.method !== "GET" || url.pathname.toLowerCase().endsWith(".zip")) {
         return;
     }
 

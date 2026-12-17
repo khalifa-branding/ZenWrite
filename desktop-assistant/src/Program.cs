@@ -28,8 +28,8 @@ using System.Windows.Shapes;
 using Microsoft.Win32;
 using WinForms = System.Windows.Forms;
 
-[assembly: System.Reflection.AssemblyVersion("2.8.3.0")]
-[assembly: System.Reflection.AssemblyFileVersion("2.8.3.0")]
+[assembly: System.Reflection.AssemblyVersion("2.8.4.0")]
+[assembly: System.Reflection.AssemblyFileVersion("2.8.4.0")]
 [assembly: System.Reflection.AssemblyProduct("ZenWrite Quick Assist")]
 
 namespace ZenWriteQuickAssist
@@ -127,6 +127,16 @@ namespace ZenWriteQuickAssist
             public ushort wParamH;
         }
 
+        public const int SW_SHOW = 5;
+        public const int ASFW_ANY = -1;
+        public const int WM_KEYDOWN = 0x0100;
+        public const int WM_KEYUP = 0x0101;
+        public const int WM_SYSKEYDOWN = 0x0104;
+        public const int WM_SYSKEYUP = 0x0105;
+        public const int WM_SYSCOMMAND = 0x0112;
+        public const int WM_ENTERMENULOOP = 0x0211;
+        public const int SC_KEYMENU = 0xF100;
+
         [DllImport("user32.dll", SetLastError = true)]
         public static extern bool RegisterHotKey(IntPtr hWnd, int id, uint fsModifiers, uint vk);
 
@@ -138,6 +148,93 @@ namespace ZenWriteQuickAssist
 
         [DllImport("user32.dll")]
         public static extern bool SetForegroundWindow(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        public static extern bool BringWindowToTop(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        public static extern IntPtr SetFocus(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+
+        [DllImport("user32.dll")]
+        public static extern void SwitchToThisWindow(IntPtr hWnd, bool fAltTab);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        public static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        public static extern bool AllowSetForegroundWindow(int dwProcessId);
+
+        [DllImport("kernel32.dll")]
+        public static extern uint GetCurrentThreadId();
+
+        [DllImport("user32.dll")]
+        public static extern bool EndMenu();
+
+        // Pure filter: true when a window message would push the popup into Win32 system-menu mode
+        // (lone Alt release -> SC_KEYMENU), which silently swallows arrow keys.
+        public static bool IsMenuModeTrigger(int msg, long wParam)
+        {
+            if (msg == WM_SYSCOMMAND && (wParam & 0xFFF0) == SC_KEYMENU) return true;
+            if ((msg == WM_SYSKEYDOWN || msg == WM_SYSKEYUP) && (wParam == 0x12 || wParam == 0xA4 || wParam == 0xA5)) return true;
+            return false;
+        }
+
+        public static bool ForceForegroundWindow(IntPtr targetHwnd, IntPtr preferredFgHwnd, Action onAttached)
+        {
+            if (targetHwnd == IntPtr.Zero) return false;
+            IntPtr curFg = GetForegroundWindow();
+            if (curFg == targetHwnd)
+            {
+                SetFocus(targetHwnd);
+                if (onAttached != null) onAttached();
+                return true;
+            }
+
+            IntPtr attachTarget = curFg != IntPtr.Zero ? curFg : preferredFgHwnd;
+            uint curThread = GetCurrentThreadId();
+            uint fgPid = 0;
+            uint fgThread = attachTarget != IntPtr.Zero ? GetWindowThreadProcessId(attachTarget, out fgPid) : 0;
+
+            AllowSetForegroundWindow(ASFW_ANY);
+
+            bool attached = false;
+            try
+            {
+                if (fgThread != 0 && fgThread != curThread)
+                {
+                    attached = AttachThreadInput(curThread, fgThread, true);
+                }
+                ShowWindow(targetHwnd, SW_SHOW);
+                BringWindowToTop(targetHwnd);
+                SetForegroundWindow(targetHwnd);
+                SetFocus(targetHwnd);
+                if (onAttached != null) onAttached();
+            }
+            finally
+            {
+                if (attached)
+                {
+                    AttachThreadInput(curThread, fgThread, false);
+                }
+            }
+
+            if (GetForegroundWindow() == targetHwnd) return true;
+
+            try
+            {
+                SwitchToThisWindow(targetHwnd, true);
+                BringWindowToTop(targetHwnd);
+                SetForegroundWindow(targetHwnd);
+                SetFocus(targetHwnd);
+                if (onAttached != null) onAttached();
+            }
+            catch { }
+
+            return GetForegroundWindow() == targetHwnd;
+        }
 
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]
         public static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
@@ -1704,7 +1801,7 @@ namespace ZenWriteQuickAssist
 
     internal static class UpdateEngine
     {
-        public const string CurrentVersion = "2.8.3";
+        public const string CurrentVersion = "2.8.4";
         public const string ManifestUrl = "https://raw.githubusercontent.com/khalifa-branding/ZenWrite/main/desktop-assistant/version.json";
         private static readonly HttpClient UpdateHttp = new HttpClient { Timeout = TimeSpan.FromSeconds(12) };
 
@@ -2004,6 +2101,7 @@ namespace ZenWriteQuickAssist
         private StackPanel _rootPanel;
         private bool _showTranslate;
         private bool _showCustom;
+        private bool _langFocusActive;
         private string _currentMode; // "menu", "loading", "result"
         private string _activeAction;
         private string _activeActionLabel;
@@ -2012,6 +2110,39 @@ namespace ZenWriteQuickAssist
         private string _lastTargetLang;
         private int _requestSeq;
         private bool _applying;
+        private DateTime _openGuardUntilUtc;
+
+        // Keyboard navigation state
+        private int _selectedMenuIndex;
+        private int _selectedLangIndex;
+        private int _selectedResultBtn;
+        private bool _isErrorResult;
+
+        internal int SelectedMenuIndex { get { return _selectedMenuIndex; } }
+        internal int SelectedLangIndex { get { return _selectedLangIndex; } }
+        internal bool IsTranslateExpanded { get { return _showTranslate; } }
+        internal bool IsLangFocusActive { get { return _langFocusActive; } }
+        internal int MenuEntryCount { get { return _menuEntries.Count; } }
+
+        private class MenuNavEntry
+        {
+            public string Id;
+            public string Label;
+            public bool Enabled;
+            public System.Windows.Controls.Button Button;
+            public Border AccentBar;
+            public TextBlock LabelText;
+            public TextBlock KeyHintText;
+            public Action Invoke;
+        }
+
+        private readonly List<MenuNavEntry> _menuEntries = new List<MenuNavEntry>();
+        private readonly List<System.Windows.Controls.Button> _langChipButtons = new List<System.Windows.Controls.Button>();
+        private readonly List<System.Windows.Controls.Button> _resultActionButtons = new List<System.Windows.Controls.Button>();
+        private readonly List<Action> _resultActionInvokers = new List<Action>();
+        private ScrollViewer _previewScrollViewer;
+        private System.Windows.Controls.TextBox _refineInputBox;
+        private System.Windows.Controls.Button _copyResultBtn;
 
         private static readonly string[] TranslateLanguages = new string[]
         {
@@ -2038,6 +2169,44 @@ namespace ZenWriteQuickAssist
             new MenuItemDef { KeyHint = "8", Id = "clear-prompt", Label = "Clear AI Prompt", RequiresText = true }
         };
 
+        // Pure helpers exposed for unit testing keyboard wrap & disabled-skip logic
+        public static int StepEnabledIndex(bool[] enabledFlags, int currentIndex, int delta)
+        {
+            if (enabledFlags == null || enabledFlags.Length == 0) return -1;
+            int count = enabledFlags.Length;
+            int idx = currentIndex;
+            if (idx < 0 || idx >= count)
+            {
+                idx = delta >= 0 ? -1 : 0;
+            }
+            for (int step = 0; step < count; step++)
+            {
+                idx = (idx + delta + count) % count;
+                if (enabledFlags[idx]) return idx;
+            }
+            return -1;
+        }
+
+        public static int FirstEnabledIndex(bool[] enabledFlags)
+        {
+            if (enabledFlags == null) return -1;
+            for (int i = 0; i < enabledFlags.Length; i++)
+            {
+                if (enabledFlags[i]) return i;
+            }
+            return -1;
+        }
+
+        public static int LastEnabledIndex(bool[] enabledFlags)
+        {
+            if (enabledFlags == null) return -1;
+            for (int i = enabledFlags.Length - 1; i >= 0; i--)
+            {
+                if (enabledFlags[i]) return i;
+            }
+            return -1;
+        }
+
         public QuickMenuWindow(QuickAssistHost host)
         {
             _host = host;
@@ -2046,9 +2215,11 @@ namespace ZenWriteQuickAssist
             Background = System.Windows.Media.Brushes.Transparent;
             ResizeMode = ResizeMode.NoResize;
             ShowInTaskbar = false;
+            ShowActivated = true;
             Topmost = true;
             SizeToContent = SizeToContent.WidthAndHeight;
             FontFamily = new System.Windows.Media.FontFamily("Segoe UI");
+            Focusable = true;
 
             _rootPanel = new StackPanel();
             _cardBorder = new Border
@@ -2058,7 +2229,7 @@ namespace ZenWriteQuickAssist
                 BorderBrush = BrushFromHex("#333940"),
                 BorderThickness = new Thickness(1),
                 Margin = new Thickness(14),
-                MinWidth = 278,
+                MinWidth = 286,
                 MaxWidth = 380,
                 Child = _rootPanel,
                 Effect = new DropShadowEffect
@@ -2073,6 +2244,29 @@ namespace ZenWriteQuickAssist
             Content = _cardBorder;
             Deactivated += OnWindowDeactivated;
             PreviewKeyDown += OnPreviewKeyDown;
+            SourceInitialized += OnMenuSourceInitialized;
+        }
+
+        private void OnMenuSourceInitialized(object sender, EventArgs e)
+        {
+            HwndSource src = HwndSource.FromHwnd(new WindowInteropHelper(this).Handle);
+            if (src != null) src.AddHook(MenuWndProc);
+        }
+
+        // Block Win32 system-menu mode (triggered by a lone Alt release) so arrows reach WPF
+        private IntPtr MenuWndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+        {
+            long wp = wParam.ToInt64();
+            if (Native.IsMenuModeTrigger(msg, wp))
+            {
+                handled = true;
+                return IntPtr.Zero;
+            }
+            if (msg == Native.WM_ENTERMENULOOP)
+            {
+                Native.EndMenu();
+            }
+            return IntPtr.Zero;
         }
 
         private static bool SupportsWriteReply(TargetAppContext ctx)
@@ -2093,9 +2287,14 @@ namespace ZenWriteQuickAssist
         {
             _ctx = ctx;
             _showTranslate = false;
-            bool hasText = !string.IsNullOrWhiteSpace(ctx.CapturedText);
-            bool hasThread = !string.IsNullOrWhiteSpace(ctx.ThreadContext) || !string.IsNullOrWhiteSpace(ctx.WindowImageBase64);
+            bool hasText = ctx != null && !string.IsNullOrWhiteSpace(ctx.CapturedText);
+            bool hasThread = ctx != null && (!string.IsNullOrWhiteSpace(ctx.ThreadContext) || !string.IsNullOrWhiteSpace(ctx.WindowImageBase64));
             _showCustom = !hasText && !hasThread;
+            _langFocusActive = false;
+            _selectedMenuIndex = 0;
+            _selectedLangIndex = 0;
+            _selectedResultBtn = 2;
+            _isErrorResult = false;
             _activeAction = null;
             _activeActionLabel = null;
             _activeResult = null;
@@ -2103,18 +2302,55 @@ namespace ZenWriteQuickAssist
             _lastTargetLang = "";
             _applying = false;
             _requestSeq++;
+            _openGuardUntilUtc = DateTime.UtcNow.AddMilliseconds(280);
 
             RenderMenu();
+            if (_showCustom && !SupportsWriteReply(ctx) && _menuEntries.Count > 0)
+            {
+                _selectedMenuIndex = _menuEntries.Count - 1;
+                UpdateMenuVisualSelection();
+            }
+
             Show();
             PositionNearCursor(ctx.CursorPos);
-            Activate();
-            Focus();
 
-            // Auto-focus Quick draft when empty and no incoming thread was detected
-            if (_showCustom)
+            IntPtr sourceHwnd = ctx != null ? ctx.Hwnd : IntPtr.Zero;
+            EnsureForegroundAndFocus(sourceHwnd, _showCustom);
+
+            // Re-verify Win32 + WPF keyboard focus once WPF finishes layout & activation
+            Dispatcher.BeginInvoke(new Action(() =>
             {
-                Dispatcher.BeginInvoke(new Action(FocusCustomInput), System.Windows.Threading.DispatcherPriority.Input);
-            }
+                if (!IsVisible) return;
+                EnsureForegroundAndFocus(sourceHwnd, _showCustom);
+            }), System.Windows.Threading.DispatcherPriority.Input);
+        }
+
+        internal void LoadContextForTest(TargetAppContext ctx)
+        {
+            _ctx = ctx;
+            _showTranslate = false;
+            bool hasText = ctx != null && !string.IsNullOrWhiteSpace(ctx.CapturedText);
+            bool hasThread = ctx != null && (!string.IsNullOrWhiteSpace(ctx.ThreadContext) || !string.IsNullOrWhiteSpace(ctx.WindowImageBase64));
+            _showCustom = !hasText && !hasThread;
+            _langFocusActive = false;
+            _selectedMenuIndex = 0;
+            _selectedLangIndex = 0;
+            _selectedResultBtn = 2;
+            _isErrorResult = false;
+            RenderMenu();
+        }
+
+        private void EnsureForegroundAndFocus(IntPtr sourceHwnd, bool focusCustom)
+        {
+            IntPtr myHwnd = new WindowInteropHelper(this).Handle;
+            Native.ForceForegroundWindow(myHwnd, sourceHwnd, () =>
+            {
+                Activate();
+                if (focusCustom) FocusCustomInput();
+                else FocusWindowRoot();
+            });
+            if (focusCustom) FocusCustomInput();
+            else FocusWindowRoot();
         }
 
         private void PositionNearCursor(Native.POINT pt)
@@ -2154,13 +2390,13 @@ namespace ZenWriteQuickAssist
 
         private void OnWindowDeactivated(object sender, EventArgs e)
         {
-            if (!_applying && IsVisible)
+            if (!_applying && IsVisible && DateTime.UtcNow >= _openGuardUntilUtc)
             {
                 CancelAndHide(false);
             }
         }
 
-        private void CancelAndHide(bool restoreFocusToTarget)
+        internal void CancelAndHide(bool restoreFocusToTarget)
         {
             _requestSeq++;
             Hide();
@@ -2174,7 +2410,7 @@ namespace ZenWriteQuickAssist
                     bool deselect = _ctx.WasWholeBox && !string.IsNullOrEmpty(_ctx.CapturedText);
                     Task.Run(() =>
                     {
-                        Native.SetForegroundWindow(target);
+                        Native.ForceForegroundWindow(target, IntPtr.Zero, null);
                         if (deselect)
                         {
                             Thread.Sleep(50);
@@ -2185,51 +2421,460 @@ namespace ZenWriteQuickAssist
             }
         }
 
+        private bool[] GetMenuEnabledFlags()
+        {
+            bool[] flags = new bool[_menuEntries.Count];
+            for (int i = 0; i < _menuEntries.Count; i++) flags[i] = _menuEntries[i].Enabled;
+            return flags;
+        }
+
+        private int FindMenuIndexById(string id)
+        {
+            for (int i = 0; i < _menuEntries.Count; i++)
+            {
+                if (_menuEntries[i].Id == id) return i;
+            }
+            return -1;
+        }
+
+        private void UpdateMenuVisualSelection()
+        {
+            string accentHex = _ctx != null ? _ctx.AccentHex : "#00A884";
+            SolidColorBrush accentBrush = BrushFromHex(accentHex);
+            SolidColorBrush selBg = BrushFromHex("#2E353D");
+            SolidColorBrush normalLabel = BrushFromHex("#E6EDF3");
+            SolidColorBrush disabledLabel = BrushFromHex("#5D6670");
+            SolidColorBrush normalHint = BrushFromHex("#6E7781");
+            SolidColorBrush disabledHint = BrushFromHex("#444B52");
+            SolidColorBrush activeHint = BrushFromHex("#FFFFFF");
+
+            for (int i = 0; i < _menuEntries.Count; i++)
+            {
+                MenuNavEntry entry = _menuEntries[i];
+                bool isSel = !_langFocusActive && entry.Enabled && i == _selectedMenuIndex;
+                entry.Button.Background = isSel ? selBg : System.Windows.Media.Brushes.Transparent;
+                if (entry.AccentBar != null)
+                {
+                    entry.AccentBar.Background = isSel ? accentBrush : System.Windows.Media.Brushes.Transparent;
+                }
+                if (entry.LabelText != null)
+                {
+                    entry.LabelText.Foreground = isSel ? System.Windows.Media.Brushes.White : (entry.Enabled ? normalLabel : disabledLabel);
+                }
+                if (entry.KeyHintText != null)
+                {
+                    entry.KeyHintText.Foreground = isSel ? activeHint : (entry.Enabled ? normalHint : disabledHint);
+                }
+            }
+        }
+
+        private void UpdateLangChipSelection()
+        {
+            string accentHex = _ctx != null ? _ctx.AccentHex : "#00A884";
+            SolidColorBrush accentBrush = BrushFromHex(accentHex);
+            SolidColorBrush normalBorder = BrushFromHex("#333940");
+            SolidColorBrush normalBg = BrushFromHex("#16191B");
+            SolidColorBrush selBg = BrushFromHex("#2B323A");
+
+            for (int i = 0; i < _langChipButtons.Count; i++)
+            {
+                bool isSel = _langFocusActive && i == _selectedLangIndex;
+                _langChipButtons[i].BorderBrush = isSel ? accentBrush : normalBorder;
+                _langChipButtons[i].Background = isSel ? selBg : normalBg;
+            }
+        }
+
+        private void UpdateResultButtonSelection()
+        {
+            string accentHex = _ctx != null ? _ctx.AccentHex : "#00A884";
+            SolidColorBrush accentBrush = BrushFromHex(accentHex);
+            SolidColorBrush normalBorder = BrushFromHex("#333940");
+            SolidColorBrush normalBg = BrushFromHex("#16191B");
+            SolidColorBrush selBg = BrushFromHex("#2B323A");
+            bool inRefine = _refineInputBox != null && _refineInputBox.IsKeyboardFocusWithin;
+
+            for (int i = 0; i < _resultActionButtons.Count; i++)
+            {
+                System.Windows.Controls.Button btn = _resultActionButtons[i];
+                bool isPrimary = i == _resultActionButtons.Count - 1;
+                bool isSel = !inRefine && i == _selectedResultBtn;
+
+                if (isPrimary)
+                {
+                    btn.BorderThickness = new Thickness(isSel ? 1.5 : 0);
+                    btn.BorderBrush = isSel ? System.Windows.Media.Brushes.White : System.Windows.Media.Brushes.Transparent;
+                }
+                else
+                {
+                    btn.BorderThickness = new Thickness(1);
+                    btn.BorderBrush = isSel ? accentBrush : normalBorder;
+                    btn.Background = isSel ? selBg : normalBg;
+                }
+            }
+        }
+
+        private int FindVerticalLangChip(int currentIndex, int direction)
+        {
+            if (_langChipButtons.Count == 0 || currentIndex < 0 || currentIndex >= _langChipButtons.Count) return -1;
+            try
+            {
+                System.Windows.Controls.Button curBtn = _langChipButtons[currentIndex];
+                System.Windows.Point curPt = curBtn.TranslatePoint(new System.Windows.Point(curBtn.ActualWidth / 2.0, curBtn.ActualHeight / 2.0), _rootPanel);
+
+                int bestIdx = -1;
+                double bestRowDist = double.MaxValue;
+                double bestColDist = double.MaxValue;
+
+                for (int i = 0; i < _langChipButtons.Count; i++)
+                {
+                    if (i == currentIndex) continue;
+                    System.Windows.Controls.Button b = _langChipButtons[i];
+                    System.Windows.Point p = b.TranslatePoint(new System.Windows.Point(b.ActualWidth / 2.0, b.ActualHeight / 2.0), _rootPanel);
+                    double dy = p.Y - curPt.Y;
+                    if (direction > 0 && dy <= 6.0) continue;
+                    if (direction < 0 && dy >= -6.0) continue;
+
+                    double rowDist = Math.Abs(dy);
+                    double colDist = Math.Abs(p.X - curPt.X);
+                    if (rowDist < bestRowDist - 6.0 || (Math.Abs(rowDist - bestRowDist) <= 6.0 && colDist < bestColDist))
+                    {
+                        bestRowDist = rowDist;
+                        bestColDist = colDist;
+                        bestIdx = i;
+                    }
+                }
+                return bestIdx;
+            }
+            catch
+            {
+                int fallback = currentIndex + (direction > 0 ? 3 : -3);
+                return (fallback >= 0 && fallback < _langChipButtons.Count) ? fallback : -1;
+            }
+        }
+
+        private void MoveMenuSelection(int delta)
+        {
+            bool[] flags = GetMenuEnabledFlags();
+            int next = StepEnabledIndex(flags, _selectedMenuIndex, delta);
+            if (next >= 0)
+            {
+                _selectedMenuIndex = next;
+                UpdateMenuVisualSelection();
+            }
+        }
+
+        private void FocusWindowRoot()
+        {
+            IntPtr hwnd = new WindowInteropHelper(this).Handle;
+            if (hwnd != IntPtr.Zero)
+            {
+                Native.SetFocus(hwnd);
+            }
+            Focus();
+            Keyboard.Focus(this);
+        }
+
         private void OnPreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
         {
-            if (e.Key == Key.Escape)
+            bool shift = (Keyboard.Modifiers & ModifierKeys.Shift) == ModifierKeys.Shift;
+            bool alt = (Keyboard.Modifiers & ModifierKeys.Alt) == ModifierKeys.Alt;
+            if (HandleKey(e.Key, e.SystemKey, shift, alt))
             {
                 e.Handled = true;
-                CancelAndHide(true);
-                return;
             }
+        }
 
-            // Don't hijack typing when focused in a TextBox
-            if (Keyboard.FocusedElement is System.Windows.Controls.TextBox)
+        internal bool HandleKey(Key rawKey, Key systemKey, bool shift, bool alt)
+        {
+            Key key = (rawKey == Key.System) ? systemKey : rawKey;
+            if (alt && key == Key.F4) return false;
+
+            bool inTextBox = Keyboard.FocusedElement is System.Windows.Controls.TextBox;
+
+            // Handle Escape cleanly across every view & text input
+            if (key == Key.Escape)
             {
-                return;
+                if (inTextBox)
+                {
+                    if (_currentMode == "menu")
+                    {
+                        bool hasTextNow = _ctx != null && !string.IsNullOrWhiteSpace(_ctx.CapturedText);
+                        bool hasAnyOther = hasTextNow || SupportsWriteReply(_ctx);
+                        if (hasAnyOther && _showCustom)
+                        {
+                            _showCustom = false;
+                            RenderMenu();
+                            if (IsVisible) PositionNearCursor(_ctx.CursorPos);
+                            FocusWindowRoot();
+                            return true;
+                        }
+                    }
+                    else if (_currentMode == "result")
+                    {
+                        FocusWindowRoot();
+                        UpdateResultButtonSelection();
+                        return true;
+                    }
+                }
+                if (_currentMode == "menu" && _langFocusActive)
+                {
+                    _langFocusActive = false;
+                    _showTranslate = false;
+                    RenderMenu();
+                    if (IsVisible) PositionNearCursor(_ctx.CursorPos);
+                    return true;
+                }
+                CancelAndHide(true);
+                return true;
             }
 
+            // Allow arrow-key escape out of TextBoxes cleanly without hijacking normal typing
+            if (inTextBox)
+            {
+                if (key == Key.Up)
+                {
+                    if (_currentMode == "menu")
+                    {
+                        bool hasTextNow = _ctx != null && !string.IsNullOrWhiteSpace(_ctx.CapturedText);
+                        if (hasTextNow || SupportsWriteReply(_ctx))
+                        {
+                            FocusWindowRoot();
+                            UpdateMenuVisualSelection();
+                            return true;
+                        }
+                    }
+                    else if (_currentMode == "result")
+                    {
+                        FocusWindowRoot();
+                        UpdateResultButtonSelection();
+                        return true;
+                    }
+                }
+                else if (key == Key.Down)
+                {
+                    if (_currentMode == "menu")
+                    {
+                        bool hasTextNow = _ctx != null && !string.IsNullOrWhiteSpace(_ctx.CapturedText);
+                        if (hasTextNow || SupportsWriteReply(_ctx))
+                        {
+                            FocusWindowRoot();
+                            MoveMenuSelection(1);
+                            return true;
+                        }
+                    }
+                    else if (_currentMode == "result")
+                    {
+                        FocusWindowRoot();
+                        UpdateResultButtonSelection();
+                        return true;
+                    }
+                }
+                else if (key == Key.Tab && _currentMode == "result")
+                {
+                    FocusWindowRoot();
+                    if (_resultActionButtons.Count > 0)
+                    {
+                        _selectedResultBtn = shift ? 0 : (_resultActionButtons.Count - 1);
+                        UpdateResultButtonSelection();
+                    }
+                    return true;
+                }
+                return false;
+            }
+
+            // -----------------------------------------------------------------
+            // MODE 1: MAIN MENU + TRANSLATE CHIPS NAVIGATION
+            // -----------------------------------------------------------------
             if (_currentMode == "menu")
             {
                 bool hasText = _ctx != null && !string.IsNullOrWhiteSpace(_ctx.CapturedText);
-                if (e.Key == Key.R && SupportsWriteReply(_ctx))
+
+                // Sub-mode: Navigating Translate language chips with arrows
+                if (_showTranslate && _langFocusActive && _langChipButtons.Count > 0)
                 {
-                    e.Handled = true;
-                    RunAction("write-reply", "Write a reply", "", "", false);
-                    return;
+                    int n = _langChipButtons.Count;
+                    if (key == Key.Right || (key == Key.Tab && !shift))
+                    {
+                        _selectedLangIndex = (_selectedLangIndex + 1) % n;
+                        UpdateLangChipSelection();
+                        return true;
+                    }
+                    if (key == Key.Left || (key == Key.Tab && shift))
+                    {
+                        _selectedLangIndex = (_selectedLangIndex - 1 + n) % n;
+                        UpdateLangChipSelection();
+                        return true;
+                    }
+                    if (key == Key.Down)
+                    {
+                        int below = FindVerticalLangChip(_selectedLangIndex, 1);
+                        if (below >= 0)
+                        {
+                            _selectedLangIndex = below;
+                            UpdateLangChipSelection();
+                        }
+                        else
+                        {
+                            // Step down out of language grid to Custom instruction row
+                            _langFocusActive = false;
+                            MoveMenuSelection(1);
+                            UpdateLangChipSelection();
+                        }
+                        return true;
+                    }
+                    if (key == Key.Up)
+                    {
+                        int above = FindVerticalLangChip(_selectedLangIndex, -1);
+                        if (above >= 0)
+                        {
+                            _selectedLangIndex = above;
+                            UpdateLangChipSelection();
+                        }
+                        else
+                        {
+                            // Step back up to Translate row
+                            _langFocusActive = false;
+                            UpdateMenuVisualSelection();
+                            UpdateLangChipSelection();
+                        }
+                        return true;
+                    }
+                    if (key == Key.Back)
+                    {
+                        _langFocusActive = false;
+                        _showTranslate = false;
+                        RenderMenu();
+                        if (IsVisible) PositionNearCursor(_ctx.CursorPos);
+                        return true;
+                    }
+                    if (key == Key.Enter || key == Key.Space)
+                    {
+                        string lang = TranslateLanguages[_selectedLangIndex];
+                        RunAction("translate", "Translate to " + lang, "", lang, false);
+                        return true;
+                    }
                 }
-                string digit = KeyToDigit(e.Key);
+
+                // Vertical arrow / Tab / Home / End navigation in main menu
+                if (key == Key.Down || (key == Key.Tab && !shift))
+                {
+                    if (_showTranslate && _selectedMenuIndex >= 0 && _selectedMenuIndex < _menuEntries.Count && _menuEntries[_selectedMenuIndex].Id == "translate" && _langChipButtons.Count > 0)
+                    {
+                        _langFocusActive = true;
+                        _selectedLangIndex = 0;
+                        UpdateMenuVisualSelection();
+                        UpdateLangChipSelection();
+                        return true;
+                    }
+                    if (_showCustom && _customInputBox != null && _selectedMenuIndex >= 0 && _selectedMenuIndex < _menuEntries.Count && _menuEntries[_selectedMenuIndex].Id == "custom")
+                    {
+                        FocusCustomInput();
+                        return true;
+                    }
+                    MoveMenuSelection(1);
+                    return true;
+                }
+                if (key == Key.Up || (key == Key.Tab && shift))
+                {
+                    MoveMenuSelection(-1);
+                    return true;
+                }
+                if (key == Key.Home)
+                {
+                    int first = FirstEnabledIndex(GetMenuEnabledFlags());
+                    if (first >= 0) { _selectedMenuIndex = first; UpdateMenuVisualSelection(); }
+                    return true;
+                }
+                if (key == Key.End)
+                {
+                    int last = LastEnabledIndex(GetMenuEnabledFlags());
+                    if (last >= 0) { _selectedMenuIndex = last; UpdateMenuVisualSelection(); }
+                    return true;
+                }
+                if (key == Key.Right)
+                {
+                    if (_selectedMenuIndex >= 0 && _selectedMenuIndex < _menuEntries.Count)
+                    {
+                        MenuNavEntry cur = _menuEntries[_selectedMenuIndex];
+                        if (cur.Id == "translate" && hasText)
+                        {
+                            _showTranslate = true;
+                            _showCustom = false;
+                            _langFocusActive = true;
+                            _selectedLangIndex = 0;
+                            RenderMenu();
+                            if (IsVisible) PositionNearCursor(_ctx.CursorPos);
+                            return true;
+                        }
+                        if (cur.Id == "custom")
+                        {
+                            _showCustom = true;
+                            _showTranslate = false;
+                            _langFocusActive = false;
+                            RenderMenu();
+                            if (IsVisible) PositionNearCursor(_ctx.CursorPos);
+                            FocusCustomInput();
+                            return true;
+                        }
+                    }
+                }
+                if (key == Key.Left)
+                {
+                    if (_showTranslate || _showCustom)
+                    {
+                        _showTranslate = false;
+                        _showCustom = false;
+                        _langFocusActive = false;
+                        RenderMenu();
+                        if (IsVisible) PositionNearCursor(_ctx.CursorPos);
+                        return true;
+                    }
+                }
+                if (key == Key.Enter || key == Key.Space)
+                {
+                    if (_selectedMenuIndex >= 0 && _selectedMenuIndex < _menuEntries.Count && _menuEntries[_selectedMenuIndex].Enabled)
+                    {
+                        _menuEntries[_selectedMenuIndex].Invoke();
+                        return true;
+                    }
+                }
+
+                // Direct 'R' shortcut for Write a reply (WhatsApp / Email / Chat apps)
+                if (key == Key.R && SupportsWriteReply(_ctx))
+                {
+                    int replyIdx = FindMenuIndexById("write-reply");
+                    if (replyIdx >= 0) _selectedMenuIndex = replyIdx;
+                    RunAction("write-reply", "Write a reply", "", "", false);
+                    return true;
+                }
+
+                // Direct digit shortcuts (1-8 actions, 9 Translate, 0 Custom)
+                string digit = KeyToDigit(key);
                 if (digit != null)
                 {
                     if (digit == "0")
                     {
-                        e.Handled = true;
                         _showCustom = !_showCustom;
                         _showTranslate = false;
+                        _langFocusActive = false;
+                        int customIdx = FindMenuIndexById("custom");
+                        if (customIdx >= 0) _selectedMenuIndex = customIdx;
                         RenderMenu();
-                        PositionNearCursor(_ctx.CursorPos);
-                        FocusCustomInput();
-                        return;
+                        if (IsVisible) PositionNearCursor(_ctx.CursorPos);
+                        if (_showCustom) FocusCustomInput();
+                        return true;
                     }
                     if (digit == "9" && hasText)
                     {
-                        e.Handled = true;
                         _showTranslate = !_showTranslate;
                         _showCustom = false;
+                        _langFocusActive = _showTranslate;
+                        int trIdx = FindMenuIndexById("translate");
+                        if (trIdx >= 0) _selectedMenuIndex = trIdx;
+                        _selectedLangIndex = 0;
                         RenderMenu();
-                        PositionNearCursor(_ctx.CursorPos);
-                        return;
+                        if (IsVisible) PositionNearCursor(_ctx.CursorPos);
+                        return true;
                     }
                     for (int i = 0; i < CoreItems.Length; i++)
                     {
@@ -2237,32 +2882,129 @@ namespace ZenWriteQuickAssist
                         {
                             if (!CoreItems[i].RequiresText || hasText)
                             {
-                                e.Handled = true;
+                                int idx = FindMenuIndexById(CoreItems[i].Id);
+                                if (idx >= 0) _selectedMenuIndex = idx;
                                 RunAction(CoreItems[i].Id, CoreItems[i].Label, "", "", false);
+                                return true;
                             }
-                            return;
+                            return false;
                         }
                     }
                 }
+                return false;
             }
-            else if (_currentMode == "result" && !string.IsNullOrEmpty(_activeResult))
+
+            // -----------------------------------------------------------------
+            // MODE 2: LOADING (Allow Backspace / Left to cancel back to menu)
+            // -----------------------------------------------------------------
+            if (_currentMode == "loading")
             {
-                if (e.Key == Key.Enter)
+                if (key == Key.Back || key == Key.Left)
                 {
-                    e.Handled = true;
-                    ApplyResultToTarget(_activeResult);
+                    _requestSeq++;
+                    RenderMenu();
+                    if (IsVisible) PositionNearCursor(_ctx.CursorPos);
+                    return true;
                 }
-                else if (e.Key == Key.R)
+                return false;
+            }
+
+            // -----------------------------------------------------------------
+            // MODE 3: RESULT / ERROR PREVIEW NAVIGATION
+            // -----------------------------------------------------------------
+            if (_currentMode == "result")
+            {
+                if (key == Key.Back)
                 {
-                    e.Handled = true;
-                    RunAction(_activeAction, _activeActionLabel, _lastSteer, _lastTargetLang, true);
+                    _requestSeq++;
+                    RenderMenu();
+                    if (IsVisible) PositionNearCursor(_ctx.CursorPos);
+                    return true;
                 }
-                else if (e.Key == Key.C)
+
+                // Horizontal arrows & Tab cycle action buttons
+                if (_resultActionButtons.Count > 0)
                 {
-                    e.Handled = true;
-                    SafeClipboard.TrySetText(_activeResult);
+                    if (key == Key.Left || (key == Key.Tab && shift))
+                    {
+                        _selectedResultBtn = (_selectedResultBtn - 1 + _resultActionButtons.Count) % _resultActionButtons.Count;
+                        UpdateResultButtonSelection();
+                        return true;
+                    }
+                    if (key == Key.Right || (key == Key.Tab && !shift))
+                    {
+                        _selectedResultBtn = (_selectedResultBtn + 1) % _resultActionButtons.Count;
+                        UpdateResultButtonSelection();
+                        return true;
+                    }
+                    if (key == Key.Enter || key == Key.Space)
+                    {
+                        if (_selectedResultBtn >= 0 && _selectedResultBtn < _resultActionInvokers.Count)
+                        {
+                            _resultActionInvokers[_selectedResultBtn]();
+                        }
+                        return true;
+                    }
+                }
+
+                // Up / Down / PageUp / PageDown scroll preview text (or jump into Refine box)
+                if (_previewScrollViewer != null)
+                {
+                    if (key == Key.Up)
+                    {
+                        _previewScrollViewer.ScrollToVerticalOffset(Math.Max(0, _previewScrollViewer.VerticalOffset - 28));
+                        return true;
+                    }
+                    if (key == Key.Down)
+                    {
+                        bool atBottom = _previewScrollViewer.ScrollableHeight <= 1 || _previewScrollViewer.VerticalOffset >= _previewScrollViewer.ScrollableHeight - 2;
+                        if (atBottom && _refineInputBox != null)
+                        {
+                            _refineInputBox.Focus();
+                            Keyboard.Focus(_refineInputBox);
+                        }
+                        else
+                        {
+                            _previewScrollViewer.ScrollToVerticalOffset(_previewScrollViewer.VerticalOffset + 28);
+                        }
+                        return true;
+                    }
+                    if (key == Key.PageUp)
+                    {
+                        _previewScrollViewer.PageUp();
+                        return true;
+                    }
+                    if (key == Key.PageDown)
+                    {
+                        _previewScrollViewer.PageDown();
+                        return true;
+                    }
+                }
+
+                // '/' focuses Refine box directly
+                if ((key == Key.OemQuestion || key == Key.Divide) && _refineInputBox != null)
+                {
+                    _refineInputBox.Focus();
+                    Keyboard.Focus(_refineInputBox);
+                    return true;
+                }
+
+                if (!_isErrorResult && !string.IsNullOrEmpty(_activeResult))
+                {
+                    if (key == Key.R)
+                    {
+                        RunAction(_activeAction, _activeActionLabel, _lastSteer, _lastTargetLang, true);
+                        return true;
+                    }
+                    else if (key == Key.C)
+                    {
+                        SafeClipboard.TrySetText(_activeResult);
+                        if (_copyResultBtn != null) _copyResultBtn.Content = "Copied!";
+                        return true;
+                    }
                 }
             }
+            return false;
         }
 
         private static string KeyToDigit(Key key)
@@ -2287,6 +3029,13 @@ namespace ZenWriteQuickAssist
         {
             _currentMode = "menu";
             _rootPanel.Children.Clear();
+            _menuEntries.Clear();
+            _langChipButtons.Clear();
+            _resultActionButtons.Clear();
+            _resultActionInvokers.Clear();
+            _previewScrollViewer = null;
+            _refineInputBox = null;
+            _copyResultBtn = null;
             _customInputBox = null;
 
             bool hasText = _ctx != null && !string.IsNullOrWhiteSpace(_ctx.CapturedText);
@@ -2321,6 +3070,7 @@ namespace ZenWriteQuickAssist
             {
                 _applying = true;
                 Hide();
+                ClearSensitiveSnapshot();
                 _host.OpenSettingsWindow();
             };
             rightControls.Children.Add(gearBtn);
@@ -2345,13 +3095,14 @@ namespace ZenWriteQuickAssist
             bool hasThread = _ctx != null && (!string.IsNullOrWhiteSpace(_ctx.ThreadContext) || !string.IsNullOrWhiteSpace(_ctx.WindowImageBase64));
             if (SupportsWriteReply(_ctx))
             {
-                System.Windows.Controls.Button replyRow = MakeMenuRow(
+                MenuNavEntry replyEntry = AddMenuRow(
+                    "write-reply",
                     "Write a reply",
                     "R",
                     true,
-                    hasThread || !hasText);
-                replyRow.Click += (s, e) => RunAction("write-reply", "Write a reply", "", "", false);
-                _rootPanel.Children.Add(replyRow);
+                    hasThread || !hasText,
+                    () => RunAction("write-reply", "Write a reply", "", "", false));
+                _rootPanel.Children.Add(replyEntry.Button);
             }
 
             // Core 8 Quick Actions
@@ -2359,13 +3110,10 @@ namespace ZenWriteQuickAssist
             {
                 MenuItemDef item = CoreItems[i];
                 bool enabled = !item.RequiresText || hasText;
-                System.Windows.Controls.Button rowBtn = MakeMenuRow(item.Label, item.KeyHint, enabled, item.Id == "clear-prompt" && hasText && _ctx.Channel == "antigravity");
-                if (enabled)
-                {
-                    MenuItemDef captured = item;
-                    rowBtn.Click += (s, e) => RunAction(captured.Id, captured.Label, "", "", false);
-                }
-                _rootPanel.Children.Add(rowBtn);
+                MenuItemDef captured = item;
+                Action invoke = () => RunAction(captured.Id, captured.Label, "", "", false);
+                MenuNavEntry entry = AddMenuRow(item.Id, item.Label, item.KeyHint, enabled, item.Id == "clear-prompt" && hasText && _ctx.Channel == "antigravity", invoke);
+                _rootPanel.Children.Add(entry.Button);
             }
 
             // Divider
@@ -2377,27 +3125,37 @@ namespace ZenWriteQuickAssist
             });
 
             // Translate toggle row
-            System.Windows.Controls.Button trBtn = MakeMenuRow("Translate  " + (_showTranslate ? "\u25BE" : "\u25B8"), "9", hasText, false);
-            if (hasText)
+            Action toggleTranslate = () =>
             {
-                trBtn.Click += (s, e) =>
-                {
-                    _showTranslate = !_showTranslate;
-                    _showCustom = false;
-                    RenderMenu();
-                    PositionNearCursor(_ctx.CursorPos);
-                };
-            }
-            _rootPanel.Children.Add(trBtn);
+                _showTranslate = !_showTranslate;
+                _showCustom = false;
+                _langFocusActive = _showTranslate;
+                _selectedLangIndex = 0;
+                int trIdx = FindMenuIndexById("translate");
+                if (trIdx >= 0) _selectedMenuIndex = trIdx;
+                RenderMenu();
+                PositionNearCursor(_ctx.CursorPos);
+            };
+            MenuNavEntry trEntry = AddMenuRow("translate", "Translate  " + (_showTranslate ? "\u25BE" : "\u25B8"), "9", hasText, false, toggleTranslate);
+            _rootPanel.Children.Add(trEntry.Button);
 
             if (_showTranslate && hasText)
             {
-                WrapPanel langWrap = new WrapPanel { Margin = new Thickness(14, 4, 14, 6), MaxWidth = 280 };
+                WrapPanel langWrap = new WrapPanel { Margin = new Thickness(14, 4, 14, 6), MaxWidth = 286 };
                 for (int i = 0; i < TranslateLanguages.Length; i++)
                 {
+                    int chipIdx = i;
                     string lang = TranslateLanguages[i];
                     System.Windows.Controls.Button chip = MakeChipButton(lang);
+                    chip.MouseEnter += (s, e) =>
+                    {
+                        _langFocusActive = true;
+                        _selectedLangIndex = chipIdx;
+                        UpdateMenuVisualSelection();
+                        UpdateLangChipSelection();
+                    };
                     chip.Click += (s, e) => RunAction("translate", "Translate to " + lang, "", lang, false);
+                    _langChipButtons.Add(chip);
                     langWrap.Children.Add(chip);
                 }
                 _rootPanel.Children.Add(langWrap);
@@ -2405,16 +3163,19 @@ namespace ZenWriteQuickAssist
 
             // Quick Draft / Custom Instruction row (ALWAYS enabled!)
             string customLabel = hasText ? "Custom instruction..." : "Quick draft (empty box)...";
-            System.Windows.Controls.Button customBtn = MakeMenuRow(customLabel, "0", true, !hasText);
-            customBtn.Click += (s, e) =>
+            Action toggleCustom = () =>
             {
                 _showCustom = !_showCustom;
                 _showTranslate = false;
+                _langFocusActive = false;
+                int cIdx = FindMenuIndexById("custom");
+                if (cIdx >= 0) _selectedMenuIndex = cIdx;
                 RenderMenu();
                 PositionNearCursor(_ctx.CursorPos);
                 if (_showCustom) FocusCustomInput();
             };
-            _rootPanel.Children.Add(customBtn);
+            MenuNavEntry customEntry = AddMenuRow("custom", customLabel, "0", true, !hasText, toggleCustom);
+            _rootPanel.Children.Add(customEntry.Button);
 
             if (_showCustom)
             {
@@ -2433,7 +3194,7 @@ namespace ZenWriteQuickAssist
                     BorderThickness = new Thickness(1),
                     Padding = new Thickness(8, 6, 8, 6),
                     FontSize = 13,
-                    Width = 218
+                    Width = 224
                 };
 
                 Action submitCustom = () =>
@@ -2458,25 +3219,40 @@ namespace ZenWriteQuickAssist
                 _rootPanel.Children.Add(inputRow);
             }
 
+            // Ensure _selectedMenuIndex points to an enabled row
+            bool[] flags = GetMenuEnabledFlags();
+            if (_selectedMenuIndex < 0 || _selectedMenuIndex >= _menuEntries.Count || !flags[_selectedMenuIndex])
+            {
+                _selectedMenuIndex = FirstEnabledIndex(flags);
+            }
+            UpdateMenuVisualSelection();
+            UpdateLangChipSelection();
+
             // Footer hint
             string footerText;
-            if (_ctx != null && _ctx.ThreadSource == "vision" && !string.IsNullOrWhiteSpace(_ctx.WindowImageBase64))
+            if (_showTranslate && _langFocusActive)
+            {
+                footerText = "\u2190\u2192\u2191\u2193 Pick language  \u00B7  Enter Translate  \u00B7  Esc Back";
+            }
+            else if (_ctx != null && _ctx.ThreadSource == "vision" && !string.IsNullOrWhiteSpace(_ctx.WindowImageBase64))
             {
                 string appLabel = string.IsNullOrWhiteSpace(_ctx.AppName) ? "Chat" : _ctx.AppName;
-                footerText = "Press R to reply  \u00B7  Active " + appLabel + " chat ready";
+                footerText = "\u2191\u2193 Navigate  \u00B7  R Reply  \u00B7  Active " + appLabel + " chat ready";
             }
             else if (!string.IsNullOrWhiteSpace(_ctx != null ? _ctx.ThreadSummary : ""))
             {
                 string srcTag = (_ctx.ThreadSource == "clipboard") ? "Clipboard" : "Chat";
-                footerText = "Press R to reply  \u00B7  " + srcTag + ": " + _ctx.ThreadSummary;
+                footerText = "\u2191\u2193 / R Reply  \u00B7  " + srcTag + ": " + _ctx.ThreadSummary;
             }
             else if (hasText)
             {
-                footerText = "Press R or 1-9  \u00B7  " + (_ctx.WasWholeBox ? "Full box captured" : "Selection captured");
+                footerText = "\u2191\u2193 Navigate  \u00B7  Enter Run  \u00B7  1-9 Quick  \u00B7  " + (_ctx.WasWholeBox ? "Full box" : "Selection");
             }
             else
             {
-                footerText = "Click Write a reply or type a quick draft & press Enter";
+                footerText = SupportsWriteReply(_ctx)
+                    ? "\u2191\u2193 Navigate  \u00B7  R Reply  \u00B7  Type quick draft + Enter"
+                    : "Type draft + Enter  \u00B7  Esc Close";
             }
             TextBlock footerHint = new TextBlock
             {
@@ -2484,16 +3260,104 @@ namespace ZenWriteQuickAssist
                 FontSize = 10.5,
                 Foreground = BrushFromHex("#6E7781"),
                 Margin = new Thickness(16, 4, 16, 10),
-                MaxWidth = 285,
+                MaxWidth = 295,
                 TextTrimming = TextTrimming.CharacterEllipsis
             };
             _rootPanel.Children.Add(footerHint);
+
+            if (!_showCustom && IsVisible)
+            {
+                FocusWindowRoot();
+            }
+        }
+
+        private MenuNavEntry AddMenuRow(string id, string label, string keyHint, bool enabled, bool highlight, Action invoke)
+        {
+            int idx = _menuEntries.Count;
+            Border accentBar = new Border
+            {
+                Width = 3,
+                CornerRadius = new CornerRadius(2),
+                Background = System.Windows.Media.Brushes.Transparent,
+                Margin = new Thickness(0, 1, 10, 1)
+            };
+
+            DockPanel content = new DockPanel { LastChildFill = true };
+            DockPanel.SetDock(accentBar, Dock.Left);
+            content.Children.Add(accentBar);
+
+            TextBlock hint = new TextBlock
+            {
+                Text = keyHint,
+                FontSize = 11,
+                Foreground = BrushFromHex(enabled ? "#6E7781" : "#444B52"),
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(16, 0, 0, 0)
+            };
+            DockPanel.SetDock(hint, Dock.Right);
+            content.Children.Add(hint);
+
+            TextBlock txt = new TextBlock
+            {
+                Text = label,
+                FontSize = 14,
+                FontWeight = highlight ? FontWeights.SemiBold : FontWeights.Normal,
+                Foreground = BrushFromHex(enabled ? "#E6EDF3" : "#5D6670"),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            content.Children.Add(txt);
+
+            System.Windows.Controls.Button btn = new System.Windows.Controls.Button
+            {
+                Content = content,
+                IsEnabled = enabled,
+                Background = System.Windows.Media.Brushes.Transparent,
+                BorderThickness = new Thickness(0),
+                Padding = new Thickness(8, 8, 16, 8),
+                HorizontalContentAlignment = System.Windows.HorizontalAlignment.Stretch,
+                Cursor = enabled ? System.Windows.Input.Cursors.Hand : System.Windows.Input.Cursors.Arrow,
+                Focusable = false,
+                Template = BuildFlatButtonTemplate("Transparent", 0)
+            };
+
+            if (enabled)
+            {
+                btn.MouseEnter += (s, e) =>
+                {
+                    _langFocusActive = false;
+                    _selectedMenuIndex = idx;
+                    UpdateMenuVisualSelection();
+                    UpdateLangChipSelection();
+                };
+                btn.Click += (s, e) => invoke();
+            }
+
+            MenuNavEntry entry = new MenuNavEntry
+            {
+                Id = id,
+                Label = label,
+                Enabled = enabled,
+                Button = btn,
+                AccentBar = accentBar,
+                LabelText = txt,
+                KeyHintText = hint,
+                Invoke = invoke
+            };
+            _menuEntries.Add(entry);
+            return entry;
         }
 
         private void RenderLoading(string actionLabel)
         {
             _currentMode = "loading";
             _rootPanel.Children.Clear();
+            _menuEntries.Clear();
+            _langChipButtons.Clear();
+            _resultActionButtons.Clear();
+            _resultActionInvokers.Clear();
+            _previewScrollViewer = null;
+            _refineInputBox = null;
+            _copyResultBtn = null;
             string accentHex = _ctx != null ? _ctx.AccentHex : "#00A884";
 
             _rootPanel.Children.Add(BuildSubHeader(actionLabel));
@@ -2504,25 +3368,35 @@ namespace ZenWriteQuickAssist
             body.Children.Add(new Border { Height = 9, Width = 180, HorizontalAlignment = System.Windows.HorizontalAlignment.Left, CornerRadius = new CornerRadius(4), Background = BrushFromHex("#2A3036"), Margin = new Thickness(0, 0, 0, 12) });
             body.Children.Add(new TextBlock
             {
-                Text = "\u2728 Crafting for " + (_ctx != null ? _ctx.AppName : "Desktop") + "...",
+                Text = "\u2728 Crafting for " + (_ctx != null ? _ctx.AppName : "Desktop") + "...  (Backspace to cancel)",
                 FontSize = 12,
                 Foreground = BrushFromHex(accentHex)
             });
 
             _rootPanel.Children.Add(body);
             PositionNearCursor(_ctx.CursorPos);
+            FocusWindowRoot();
         }
 
         private void RenderResult(AiResult res)
         {
             _currentMode = "result";
             _rootPanel.Children.Clear();
+            _menuEntries.Clear();
+            _langChipButtons.Clear();
+            _resultActionButtons.Clear();
+            _resultActionInvokers.Clear();
+            _previewScrollViewer = null;
+            _refineInputBox = null;
+            _copyResultBtn = null;
+            _isErrorResult = !res.Ok;
+
             string accentHex = _ctx != null ? _ctx.AccentHex : "#00A884";
             bool hasDraft = _ctx != null && !string.IsNullOrWhiteSpace(_ctx.CapturedText);
 
             _rootPanel.Children.Add(BuildSubHeader(_activeActionLabel ?? "ZenWrite AI"));
 
-            StackPanel body = new StackPanel { Margin = new Thickness(14, 4, 14, 12), Width = 330 };
+            StackPanel body = new StackPanel { Margin = new Thickness(14, 4, 14, 12), Width = 336 };
 
             if (!res.Ok)
             {
@@ -2545,54 +3419,81 @@ namespace ZenWriteQuickAssist
                 body.Children.Add(errBox);
 
                 DockPanel actions = new DockPanel();
+                System.Windows.Controls.Button backBtn = MakeSecondaryButton("Back");
+                Action goBack = () => { RenderMenu(); PositionNearCursor(_ctx.CursorPos); };
+                backBtn.HorizontalAlignment = System.Windows.HorizontalAlignment.Left;
+                backBtn.Click += (s, e) => goBack();
+
+                System.Windows.Controls.Button useClipBtn = null;
+                Action useClipAct = null;
+
+                System.Windows.Controls.Button primaryErrBtn;
+                Action primaryErrAct;
                 if (res.Code == "API_KEY_MISSING")
                 {
-                    System.Windows.Controls.Button openSet = MakePrimaryButton("Open Settings", accentHex);
-                    DockPanel.SetDock(openSet, Dock.Right);
-                    openSet.Click += (s, e) =>
+                    primaryErrBtn = MakePrimaryButton("Open Settings", accentHex);
+                    primaryErrAct = () =>
                     {
                         _applying = true;
                         Hide();
                         ClearSensitiveSnapshot();
                         _host.OpenSettingsWindow();
                     };
-                    actions.Children.Add(openSet);
                 }
                 else
                 {
-                    System.Windows.Controls.Button retryBtn = MakePrimaryButton("Try again", accentHex);
-                    DockPanel.SetDock(retryBtn, Dock.Right);
-                    retryBtn.Click += (s, e) => RunAction(_activeAction, _activeActionLabel, _lastSteer, _lastTargetLang, true);
-                    actions.Children.Add(retryBtn);
+                    primaryErrBtn = MakePrimaryButton("Try again", accentHex);
+                    primaryErrAct = () => RunAction(_activeAction, _activeActionLabel, _lastSteer, _lastTargetLang, true);
 
                     if (res.Code == "NO_CHAT_CONTEXT" && _ctx != null)
                     {
                         string clipClean = ThreadContextReader.CleanText(_ctx.SavedClipboardText);
                         if (!string.IsNullOrEmpty(clipClean) && clipClean.Length <= 1500 && !ThreadContextReader.IsNoiseText(clipClean))
                         {
-                            System.Windows.Controls.Button useClipBtn = MakeSecondaryButton("Use clipboard");
+                            useClipBtn = MakeSecondaryButton("Use clipboard");
                             useClipBtn.Margin = new Thickness(0, 0, 6, 0);
                             DockPanel.SetDock(useClipBtn, Dock.Right);
-                            useClipBtn.Click += (s, e) =>
+                            useClipAct = () =>
                             {
                                 _ctx.ThreadContext = "LATEST UNANSWERED INCOMING MESSAGE(S) TO REPLY TO:\n- " + clipClean;
                                 _ctx.ThreadSummary = ThreadContextReader.SummarizeLatest(clipClean);
                                 _ctx.ThreadSource = "clipboard";
                                 RunAction("write-reply", "Write a reply", _lastSteer, "", false);
                             };
-                            actions.Children.Add(useClipBtn);
+                            useClipBtn.Click += (s, e) => useClipAct();
                         }
                     }
                 }
+                DockPanel.SetDock(primaryErrBtn, Dock.Right);
+                primaryErrBtn.Click += (s, e) => primaryErrAct();
 
-                System.Windows.Controls.Button backBtn = MakeSecondaryButton("Back");
-                backBtn.HorizontalAlignment = System.Windows.HorizontalAlignment.Left;
-                backBtn.Click += (s, e) => { RenderMenu(); PositionNearCursor(_ctx.CursorPos); };
+                // Register keyboard-navigable buttons left-to-right (Back [, Use clipboard], Primary)
+                _resultActionButtons.Add(backBtn);
+                _resultActionInvokers.Add(goBack);
+                if (useClipBtn != null && useClipAct != null)
+                {
+                    _resultActionButtons.Add(useClipBtn);
+                    _resultActionInvokers.Add(useClipAct);
+                }
+                _resultActionButtons.Add(primaryErrBtn);
+                _resultActionInvokers.Add(primaryErrAct);
+                _selectedResultBtn = _resultActionButtons.Count - 1;
+
+                for (int i = 0; i < _resultActionButtons.Count; i++)
+                {
+                    int bIdx = i;
+                    _resultActionButtons[i].MouseEnter += (s, e) => { _selectedResultBtn = bIdx; UpdateResultButtonSelection(); };
+                }
+
+                actions.Children.Add(primaryErrBtn);
+                if (useClipBtn != null) actions.Children.Add(useClipBtn);
                 actions.Children.Add(backBtn);
 
                 body.Children.Add(actions);
                 _rootPanel.Children.Add(body);
+                UpdateResultButtonSelection();
                 PositionNearCursor(_ctx.CursorPos);
+                FocusWindowRoot();
                 return;
             }
 
@@ -2626,7 +3527,7 @@ namespace ZenWriteQuickAssist
             }
 
             // Scrollable preview box
-            ScrollViewer sv = new ScrollViewer
+            _previewScrollViewer = new ScrollViewer
             {
                 MaxHeight = 220,
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
@@ -2640,7 +3541,7 @@ namespace ZenWriteQuickAssist
                 LineHeight = 20,
                 TextWrapping = TextWrapping.Wrap
             };
-            sv.Content = previewTxt;
+            _previewScrollViewer.Content = previewTxt;
 
             Border previewBorder = new Border
             {
@@ -2650,12 +3551,12 @@ namespace ZenWriteQuickAssist
                 CornerRadius = new CornerRadius(9),
                 Padding = new Thickness(11, 9, 11, 9),
                 Margin = new Thickness(0, 2, 0, 8),
-                Child = sv
+                Child = _previewScrollViewer
             };
             body.Children.Add(previewBorder);
 
             // Quick refine input
-            System.Windows.Controls.TextBox refineBox = new System.Windows.Controls.TextBox
+            _refineInputBox = new System.Windows.Controls.TextBox
             {
                 Background = BrushFromHex("#15181A"),
                 Foreground = BrushFromHex("#F2F4F5"),
@@ -2665,35 +3566,37 @@ namespace ZenWriteQuickAssist
                 Padding = new Thickness(8, 5, 8, 5),
                 FontSize = 12,
                 Margin = new Thickness(0, 0, 0, 10),
-                ToolTip = "Type a refinement (e.g. shorter, friendlier) and press Enter"
+                ToolTip = "Press / or click to refine (e.g. shorter, friendlier) + Enter"
             };
             string refinePlaceholder = (_activeAction == "write-reply")
-                ? "Add note (e.g. say yes, send by 5pm) + Enter..."
-                : "Refine (e.g. shorter, more direct) + Enter...";
-            refineBox.Text = refinePlaceholder;
-            refineBox.Foreground = BrushFromHex("#6E7781");
-            refineBox.GotFocus += (s, e) =>
+                ? "Press / to add note (e.g. say yes, send by 5pm) + Enter..."
+                : "Press / to refine (e.g. shorter, more direct) + Enter...";
+            _refineInputBox.Text = refinePlaceholder;
+            _refineInputBox.Foreground = BrushFromHex("#6E7781");
+            _refineInputBox.GotFocus += (s, e) =>
             {
-                if (refineBox.Text == refinePlaceholder)
+                if (_refineInputBox.Text == refinePlaceholder)
                 {
-                    refineBox.Text = "";
-                    refineBox.Foreground = BrushFromHex("#F2F4F5");
+                    _refineInputBox.Text = "";
+                    _refineInputBox.Foreground = BrushFromHex("#F2F4F5");
                 }
+                UpdateResultButtonSelection();
             };
-            refineBox.LostFocus += (s, e) =>
+            _refineInputBox.LostFocus += (s, e) =>
             {
-                if (string.IsNullOrWhiteSpace(refineBox.Text))
+                if (string.IsNullOrWhiteSpace(_refineInputBox.Text))
                 {
-                    refineBox.Text = refinePlaceholder;
-                    refineBox.Foreground = BrushFromHex("#6E7781");
+                    _refineInputBox.Text = refinePlaceholder;
+                    _refineInputBox.Foreground = BrushFromHex("#6E7781");
                 }
+                UpdateResultButtonSelection();
             };
-            refineBox.KeyDown += (s, e) =>
+            _refineInputBox.KeyDown += (s, e) =>
             {
                 if (e.Key == Key.Enter)
                 {
                     e.Handled = true;
-                    string note = (refineBox.Text ?? "").Trim();
+                    string note = (_refineInputBox.Text ?? "").Trim();
                     if (note.Length == 0 || note == refinePlaceholder) return;
                     if (_activeAction == "write-reply")
                     {
@@ -2705,34 +3608,59 @@ namespace ZenWriteQuickAssist
                     }
                 }
             };
-            body.Children.Add(refineBox);
+            body.Children.Add(_refineInputBox);
 
-            // Action footer
+            // Action footer (0=Retry, 1=Copy, 2=Apply)
             DockPanel footer = new DockPanel();
+            Action applyAct = () => ApplyResultToTarget(_activeResult);
             System.Windows.Controls.Button applyBtn = MakePrimaryButton((hasDraft ? "Replace" : "Insert") + "  \u21B5", accentHex);
             DockPanel.SetDock(applyBtn, Dock.Right);
-            applyBtn.Click += (s, e) => ApplyResultToTarget(_activeResult);
-            footer.Children.Add(applyBtn);
+            applyBtn.Click += (s, e) => applyAct();
 
             StackPanel leftBtns = new StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal };
+            Action retryAct = () => RunAction(_activeAction, _activeActionLabel, _lastSteer, _lastTargetLang, true);
             System.Windows.Controls.Button retry = MakeSecondaryButton("\u21BB Retry");
             retry.Margin = new Thickness(0, 0, 6, 0);
-            retry.Click += (s, e) => RunAction(_activeAction, _activeActionLabel, _lastSteer, _lastTargetLang, true);
+            retry.Click += (s, e) => retryAct();
             leftBtns.Children.Add(retry);
 
-            System.Windows.Controls.Button copy = MakeSecondaryButton("Copy");
-            copy.Click += (s, e) =>
+            _copyResultBtn = MakeSecondaryButton("Copy");
+            Action copyAct = () =>
             {
                 SafeClipboard.TrySetText(_activeResult);
-                copy.Content = "Copied!";
+                if (_copyResultBtn != null) _copyResultBtn.Content = "Copied!";
             };
-            leftBtns.Children.Add(copy);
-            footer.Children.Add(leftBtns);
+            _copyResultBtn.Click += (s, e) => copyAct();
+            leftBtns.Children.Add(_copyResultBtn);
 
+            _resultActionButtons.Add(retry);
+            _resultActionInvokers.Add(retryAct);
+            _resultActionButtons.Add(_copyResultBtn);
+            _resultActionInvokers.Add(copyAct);
+            _resultActionButtons.Add(applyBtn);
+            _resultActionInvokers.Add(applyAct);
+            _selectedResultBtn = 2; // Default focus on Replace / Insert
+
+            retry.MouseEnter += (s, e) => { _selectedResultBtn = 0; UpdateResultButtonSelection(); };
+            _copyResultBtn.MouseEnter += (s, e) => { _selectedResultBtn = 1; UpdateResultButtonSelection(); };
+            applyBtn.MouseEnter += (s, e) => { _selectedResultBtn = 2; UpdateResultButtonSelection(); };
+
+            footer.Children.Add(applyBtn);
+            footer.Children.Add(leftBtns);
             body.Children.Add(footer);
+
+            body.Children.Add(new TextBlock
+            {
+                Text = "\u2190\u2192 Actions  \u00B7  Enter Apply  \u00B7  \u2191\u2193 Scroll  \u00B7  Backspace Menu",
+                FontSize = 10,
+                Foreground = BrushFromHex("#6E7781"),
+                Margin = new Thickness(2, 8, 2, 0)
+            });
+
             _rootPanel.Children.Add(body);
+            UpdateResultButtonSelection();
             PositionNearCursor(_ctx.CursorPos);
-            Focus();
+            FocusWindowRoot();
         }
 
         private async void RunAction(string actionId, string label, string customInstr, string targetLang, bool regenerate, string overrideDraft = null)
@@ -2807,7 +3735,7 @@ namespace ZenWriteQuickAssist
                 {
                     if (snap != null && snap.Hwnd != IntPtr.Zero)
                     {
-                        Native.SetForegroundWindow(snap.Hwnd);
+                        Native.ForceForegroundWindow(snap.Hwnd, IntPtr.Zero, null);
                         Thread.Sleep(75);
                     }
 
@@ -2870,45 +3798,6 @@ namespace ZenWriteQuickAssist
 
             header.Children.Add(left);
             return header;
-        }
-
-        private System.Windows.Controls.Button MakeMenuRow(string label, string keyHint, bool enabled, bool highlight)
-        {
-            DockPanel content = new DockPanel { LastChildFill = true };
-            TextBlock hint = new TextBlock
-            {
-                Text = keyHint,
-                FontSize = 11,
-                Foreground = BrushFromHex(enabled ? "#6E7781" : "#444B52"),
-                VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(16, 0, 0, 0)
-            };
-            DockPanel.SetDock(hint, Dock.Right);
-            content.Children.Add(hint);
-
-            TextBlock txt = new TextBlock
-            {
-                Text = label,
-                FontSize = 14,
-                FontWeight = highlight ? FontWeights.SemiBold : FontWeights.Normal,
-                Foreground = BrushFromHex(enabled ? "#F2F4F5" : "#5D6670"),
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            content.Children.Add(txt);
-
-            System.Windows.Controls.Button btn = new System.Windows.Controls.Button
-            {
-                Content = content,
-                IsEnabled = enabled,
-                Background = System.Windows.Media.Brushes.Transparent,
-                BorderThickness = new Thickness(0),
-                Padding = new Thickness(16, 8, 16, 8),
-                HorizontalContentAlignment = System.Windows.HorizontalAlignment.Stretch,
-                Cursor = enabled ? System.Windows.Input.Cursors.Hand : System.Windows.Input.Cursors.Arrow,
-                Focusable = false,
-                Template = BuildFlatButtonTemplate(enabled ? "#2B3036" : "Transparent", 0)
-            };
-            return btn;
         }
 
         private static System.Windows.Controls.Button MakeChipButton(string text)
@@ -3316,6 +4205,28 @@ namespace ZenWriteQuickAssist
             {
                 ShowUpdateBanner(_host.AvailableUpdate);
             }
+
+            PreviewKeyDown += (s, e) =>
+            {
+                bool comboOpen = (_modelCombo != null && _modelCombo.IsDropDownOpen) || (_hotkeyCombo != null && _hotkeyCombo.IsDropDownOpen);
+                if (e.Key == Key.Escape)
+                {
+                    if (comboOpen) return;
+                    e.Handled = true;
+                    Close();
+                }
+                else if (e.Key == Key.Enter)
+                {
+                    if (comboOpen) return;
+                    IInputElement focused = Keyboard.FocusedElement;
+                    if (focused is System.Windows.Controls.ComboBox || focused is System.Windows.Controls.ComboBoxItem || focused is System.Windows.Controls.Button)
+                    {
+                        return;
+                    }
+                    e.Handled = true;
+                    SaveAndClose();
+                }
+            };
         }
 
         private void ShowUpdateBanner(UpdateInfo info)
@@ -3722,6 +4633,12 @@ namespace ZenWriteQuickAssist
             if (msg == Native.WM_HOTKEY && wParam.ToInt32() == HOTKEY_ID)
             {
                 handled = true;
+                Native.AllowSetForegroundWindow(Native.ASFW_ANY);
+                if (_menuWindow != null && _menuWindow.IsVisible)
+                {
+                    _menuWindow.CancelAndHide(true);
+                    return IntPtr.Zero;
+                }
                 if (!_paused && !_capturing)
                 {
                     TriggerQuickAssist();
@@ -3944,11 +4861,46 @@ namespace ZenWriteQuickAssist
                     throw new Exception("Ctrl+Alt+Space hotkey preset parsing failed");
                 results.Add("PASS: Hotkey preset parser OK (Alt+Q default + Ctrl+Alt+Space)");
 
-                // 7. WPF Window construction smoke test
+                // 7. WPF Window construction + live keyboard navigation tests (Antigravity & WhatsApp)
                 System.Windows.Application smokeApp = new System.Windows.Application();
                 QuickMenuWindow w = new QuickMenuWindow(null);
-                if (w.AllowsTransparency != true || w.Topmost != true) throw new Exception("WPF window properties mismatch");
-                results.Add("PASS: WPF dark floating QuickMenuWindow instantiated cleanly");
+                if (w.AllowsTransparency != true || w.Topmost != true || w.ShowActivated != true) throw new Exception("WPF window properties mismatch");
+
+                bool[] fullFlags = new bool[] { true, true, true, true, true, true, true, true, true, true };
+                if (QuickMenuWindow.StepEnabledIndex(fullFlags, 0, -1) != 9) throw new Exception("Wrap-up from 0 failed");
+                if (QuickMenuWindow.StepEnabledIndex(fullFlags, 9, 1) != 0) throw new Exception("Wrap-down from 9 failed");
+
+                bool[] emptyBoxFlags = new bool[] { false, false, false, false, false, false, false, false, false, true };
+                if (QuickMenuWindow.FirstEnabledIndex(emptyBoxFlags) != 9) throw new Exception("Empty-box first enabled failed");
+                if (QuickMenuWindow.StepEnabledIndex(emptyBoxFlags, 9, 1) != 9) throw new Exception("Empty-box skip-disabled failed");
+
+                bool[] mixedFlags = new bool[] { true, false, true, false };
+                if (QuickMenuWindow.StepEnabledIndex(mixedFlags, 0, 1) != 2) throw new Exception("Skip disabled forward failed");
+                if (QuickMenuWindow.StepEnabledIndex(mixedFlags, 2, -1) != 0) throw new Exception("Skip disabled backward failed");
+                if (QuickMenuWindow.LastEnabledIndex(mixedFlags) != 2) throw new Exception("LastEnabledIndex failed");
+
+                // Exercise live Antigravity menu (10 rows: Core 1-8 + Translate + Custom)
+                agy.CapturedText = "test draft text";
+                w.LoadContextForTest(agy);
+                if (w.MenuEntryCount != 10 || w.SelectedMenuIndex != 0) throw new Exception("Antigravity initial menu mismatch");
+                if (!w.HandleKey(Key.Down, Key.None, false, false) || w.SelectedMenuIndex != 1) throw new Exception("Down arrow failed");
+                if (!w.HandleKey(Key.Up, Key.None, false, false) || w.SelectedMenuIndex != 0) throw new Exception("Up arrow failed");
+                if (!w.HandleKey(Key.Up, Key.None, false, false) || w.SelectedMenuIndex != 9) throw new Exception("Wrap-up arrow failed");
+                if (!w.HandleKey(Key.System, Key.Down, false, true) || w.SelectedMenuIndex != 0) throw new Exception("Key.System Down arrow failed");
+                if (!w.HandleKey(Key.End, Key.None, false, false) || w.SelectedMenuIndex != 9) throw new Exception("End key failed");
+                if (!w.HandleKey(Key.Up, Key.None, false, false) || w.SelectedMenuIndex != 8) throw new Exception("Step to Translate failed");
+                if (!w.HandleKey(Key.Right, Key.None, false, false) || !w.IsTranslateExpanded || !w.IsLangFocusActive || w.SelectedLangIndex != 0) throw new Exception("Right expand Translate failed");
+                if (!w.HandleKey(Key.Right, Key.None, false, false) || w.SelectedLangIndex != 1) throw new Exception("Translate Right chip failed");
+                if (!w.HandleKey(Key.Left, Key.None, false, false) || w.SelectedLangIndex != 0) throw new Exception("Translate Left chip failed");
+                if (!w.HandleKey(Key.Back, Key.None, false, false) || w.IsTranslateExpanded || w.IsLangFocusActive) throw new Exception("Translate Back collapse failed");
+
+                // Exercise live WhatsApp menu (11 rows: Write a reply + Core 1-8 + Translate + Custom)
+                wa.CapturedText = "";
+                w.LoadContextForTest(wa);
+                if (w.MenuEntryCount != 11 || w.SelectedMenuIndex != 0) throw new Exception("WhatsApp menu Write-a-reply initial row mismatch");
+                if (!w.HandleKey(Key.Down, Key.None, false, false) || w.SelectedMenuIndex != 10) throw new Exception("WhatsApp empty-box skip-disabled to Custom failed");
+                if (!w.HandleKey(Key.Up, Key.None, false, false) || w.SelectedMenuIndex != 0) throw new Exception("WhatsApp empty-box skip-disabled back to Write-a-reply failed");
+                results.Add("PASS: WPF QuickMenuWindow + live arrow/Key.System/Translate-grid/Write-a-reply navigation verified");
 
                 // 8. Auto-update version comparison, trusted URL check & manifest parser
                 if (!UpdateEngine.IsNewerVersion("2.7.1", "2.7.0") ||
@@ -4048,6 +5000,15 @@ namespace ZenWriteQuickAssist
                     throw new Exception("Multimodal vision write-reply prompt missing key instructions");
                 }
                 results.Add("PASS: Visual JPEG encoder, zero clipboard hijack & multimodal prompt OK");
+
+                // 11. Win32 system-menu-mode filter (lone Alt release must not swallow arrows)
+                if (!Native.IsMenuModeTrigger(Native.WM_SYSCOMMAND, 0xF100)) throw new Exception("SC_KEYMENU not blocked");
+                if (!Native.IsMenuModeTrigger(Native.WM_SYSCOMMAND, 0xF100 | 0x0D)) throw new Exception("SC_KEYMENU low-bits not blocked");
+                if (!Native.IsMenuModeTrigger(Native.WM_SYSKEYUP, 0x12)) throw new Exception("Alt SYSKEYUP not blocked");
+                if (Native.IsMenuModeTrigger(Native.WM_SYSCOMMAND, 0xF060)) throw new Exception("SC_CLOSE wrongly blocked");
+                if (Native.IsMenuModeTrigger(Native.WM_KEYDOWN, 0x28)) throw new Exception("Down arrow wrongly blocked");
+                if (Native.IsMenuModeTrigger(Native.WM_SYSKEYDOWN, 0x73)) throw new Exception("Alt+F4 wrongly blocked");
+                results.Add("PASS: Win32 menu-mode (SC_KEYMENU / lone Alt) filter blocks Alt only, passes arrows & Alt+F4");
 
                 File.WriteAllLines(System.IO.Path.Combine(System.IO.Path.GetTempPath(), "zenwrite-quickassist-selftest.log"), results.ToArray());
                 return 0;
