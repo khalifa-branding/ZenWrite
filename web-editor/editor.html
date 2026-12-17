@@ -3601,8 +3601,8 @@
             <a href="chrome-extension.zip" download class="sidebar-footer-btn" style="text-decoration: none; box-sizing: border-box;" aria-label="Download ZenWrite Chrome Extension">
                 <i class="ti ti-download" aria-hidden="true"></i> Get Extension
             </a>
-            <a href="ZenWrite-QuickAssist-Windows.zip" download class="sidebar-footer-btn" style="text-decoration: none; box-sizing: border-box;" aria-label="Download ZenWrite Quick Assist v2.8.3 for Windows (Alt+Q)" title="ZenWrite Quick Assist v2.8.3 — Smart Write a reply (R) for WhatsApp/chat, branded icon & auto-updater">
-                <i class="ti ti-brand-windows" aria-hidden="true"></i> Get Windows App <span style="margin-left: auto; font-size: 0.68rem; font-weight: 700; padding: 1px 6px; border-radius: 999px; background: var(--accent-glow); color: var(--accent-color); border: 1px solid var(--accent-color); line-height: 1.3;">v2.8.3</span>
+            <a href="ZenWrite-QuickAssist-Windows.zip" download class="sidebar-footer-btn" style="text-decoration: none; box-sizing: border-box;" aria-label="Download ZenWrite Quick Assist v2.8.5 for Windows (Alt+Q)" title="ZenWrite Quick Assist v2.8.5 — Offline Change Case, full arrow/keyboard control, Smart Write a reply (R) & auto-updater">
+                <i class="ti ti-brand-windows" aria-hidden="true"></i> Get Windows App <span style="margin-left: auto; font-size: 0.68rem; font-weight: 700; padding: 1px 6px; border-radius: 999px; background: var(--accent-glow); color: var(--accent-color); border: 1px solid var(--accent-color); line-height: 1.3;">v2.8.5</span>
             </a>
         </div>
     </aside>
@@ -3693,6 +3693,30 @@
                         <button type="button" class="format-tool-btn" data-format="hr" title="Horizontal Divider (---)" aria-label="Horizontal Divider"><i class="ti ti-separator-horizontal"></i></button>
                     </div>
                     <div class="pane-header-actions">
+                        <div class="pane-dropdown" id="editorCaseDropdown">
+                            <button type="button" class="pane-action-btn" id="editorCaseBtn" title="Change Case (Selection or Full Document)" aria-label="Change Case" aria-haspopup="true" aria-expanded="false">
+                                <i class="ti ti-letter-case" aria-hidden="true"></i> <span>Aa</span> <i class="ti ti-chevron-down" style="font-size: 0.7rem; margin-left: 1px;"></i>
+                            </button>
+                            <div class="pane-dropdown-menu" id="editorCaseMenu" role="menu" aria-labelledby="editorCaseBtn" aria-orientation="vertical" tabindex="-1" style="width: 192px; right: 0;">
+                                <div class="dropdown-section-title" role="presentation">Change Case</div>
+                                <button type="button" class="pane-dropdown-item" data-case="lower" role="menuitem" tabindex="-1">
+                                    <span>lowercase</span>
+                                    <kbd class="dropdown-kbd">abc</kbd>
+                                </button>
+                                <button type="button" class="pane-dropdown-item" data-case="upper" role="menuitem" tabindex="-1">
+                                    <span>UPPERCASE</span>
+                                    <kbd class="dropdown-kbd">ABC</kbd>
+                                </button>
+                                <button type="button" class="pane-dropdown-item" data-case="title" role="menuitem" tabindex="-1">
+                                    <span>Title Case</span>
+                                    <kbd class="dropdown-kbd">Abc</kbd>
+                                </button>
+                                <button type="button" class="pane-dropdown-item" data-case="sentence" role="menuitem" tabindex="-1">
+                                    <span>Sentence case</span>
+                                    <kbd class="dropdown-kbd">Abc.</kbd>
+                                </button>
+                            </div>
+                        </div>
                         <div class="pane-dropdown" id="editorAiDropdown">
                             <button class="pane-action-btn pane-ai-action-btn" id="editorAiBtn" title="AI Writing Actions (Selection or Full Document)" aria-label="AI Writing Actions" aria-haspopup="true" aria-expanded="false">
                                 <i class="ti ti-sparkles" aria-hidden="true"></i> <span>AI Actions</span> <i class="ti ti-chevron-down" style="font-size: 0.7rem; margin-left: 2px;"></i>
@@ -3875,6 +3899,10 @@
             <button type="button" class="format-btn" data-format="bold" aria-label="Bold"><i class="ti ti-bold" aria-hidden="true"></i></button>
             <button type="button" class="format-btn" data-format="h1" aria-label="Heading 1">H1</button>
             <button type="button" class="format-btn" data-format="list" aria-label="Bullet List"><i class="ti ti-list" aria-hidden="true"></i></button>
+            <button type="button" class="format-btn" data-case="lower" aria-label="Convert to lowercase" title="lowercase">aa</button>
+            <button type="button" class="format-btn" data-case="upper" aria-label="Convert to UPPERCASE" title="UPPERCASE">AA</button>
+            <button type="button" class="format-btn" data-case="title" aria-label="Convert to Title Case" title="Title Case">Aa</button>
+            <button type="button" class="format-btn" data-case="sentence" aria-label="Convert to Sentence case" title="Sentence case">Sent.</button>
             <span class="mobile-word-badge" id="mobileWordBadge">0 words</span>
         </div>
 
@@ -6771,9 +6799,246 @@ Do not wrap the JSON output in markdown formatting (do not include \`\`\`json or
                 const format = btn.getAttribute('data-format');
                 if (format) {
                     applyMarkdownFormat(format);
+                    return;
+                }
+                const caseMode = btn.getAttribute('data-case');
+                if (caseMode) {
+                    if (navigator.vibrate) navigator.vibrate(10);
+                    applyCaseTransform(caseMode);
                 }
             });
         });
+
+        // --- Offline Change Case Transformer & Dropdown Controller ---
+        const TITLE_CASE_MINOR_WORDS = new Set([
+            'a', 'an', 'and', 'as', 'at', 'but', 'by', 'for', 'from',
+            'in', 'into', 'nor', 'of', 'on', 'onto', 'or', 'per',
+            'the', 'to', 'via', 'with'
+        ]);
+
+        function transformTextCase(text, mode) {
+            if (!text) return text || '';
+            if (mode === 'lower') return text.toLocaleLowerCase();
+            if (mode === 'upper') return text.toLocaleUpperCase();
+            if (mode === 'title') {
+                return text.split(/(\r?\n)/).map(seg => {
+                    if (!seg || seg === '\n' || seg === '\r\n') return seg;
+                    const matches = [];
+                    const wordRx = /[\p{L}][\p{L}\p{Mn}'\u2019]*/gu;
+                    let m;
+                    while ((m = wordRx.exec(seg)) !== null) {
+                        matches.push({ index: m.index, text: m[0] });
+                    }
+                    if (!matches.length) return seg;
+
+                    let out = '';
+                    let cursor = 0;
+                    for (let i = 0; i < matches.length; i++) {
+                        const tok = matches[i];
+                        if (tok.index > cursor) out += seg.slice(cursor, tok.index);
+                        const lower = tok.text.toLocaleLowerCase();
+                        const isFirst = i === 0;
+                        const isLast = i === matches.length - 1;
+                        let afterBreak = false;
+                        for (let p = tok.index - 1; p >= 0; p--) {
+                            const ch = seg[p];
+                            if (/\s/.test(ch) || ch === '"' || ch === "'" || ch === '\u201C' || ch === '\u2018' || ch === '(' || ch === '[') {
+                                continue;
+                            }
+                            if (ch === ':' || ch === '.' || ch === '!' || ch === '?' || ch === '\u2014' || ch === '\u2013') {
+                                afterBreak = true;
+                            }
+                            break;
+                        }
+                        if (!isFirst && !isLast && !afterBreak && TITLE_CASE_MINOR_WORDS.has(lower)) {
+                            out += lower;
+                        } else {
+                            out += lower.charAt(0).toLocaleUpperCase() + lower.slice(1);
+                        }
+                        cursor = tok.index + tok.text.length;
+                    }
+                    if (cursor < seg.length) out += seg.slice(cursor);
+                    return out;
+                }).join('');
+            }
+            if (mode === 'sentence') {
+                const lower = text.toLocaleLowerCase();
+                let out = '';
+                let capNext = true;
+                for (let i = 0; i < lower.length; i++) {
+                    const ch = lower[i];
+                    if (/\p{L}/u.test(ch)) {
+                        out += capNext ? ch.toLocaleUpperCase() : ch;
+                        capNext = false;
+                    } else if (ch === '.' || ch === '!' || ch === '?' || ch === '\n' || ch === '\r') {
+                        out += ch;
+                        capNext = true;
+                    } else if (/\p{N}/u.test(ch)) {
+                        out += ch;
+                        capNext = false;
+                    } else {
+                        out += ch;
+                    }
+                }
+                return out.replace(/(^|[^\p{L}\p{N}_])i(?=([\u2019'](?:m|ve|ll|d))?(?![\p{L}\p{N}_]))/gu, '$1I');
+            }
+            return text;
+        }
+
+        function applyCaseTransform(mode) {
+            if (!editorTextarea) return;
+            const val = editorTextarea.value;
+            if (!val) {
+                if (typeof showUndoToast === 'function') showUndoToast('Type or select some text first.');
+                return;
+            }
+
+            historyRecordState(true);
+            const start = editorTextarea.selectionStart;
+            const end = editorTextarea.selectionEnd;
+            const hasSelection = start !== end;
+            const source = hasSelection ? val.substring(start, end) : val;
+            const converted = transformTextCase(source, mode);
+
+            if (hasSelection) {
+                editorTextarea.value = val.substring(0, start) + converted + val.substring(end);
+                editorTextarea.focus();
+                editorTextarea.setSelectionRange(start, start + converted.length);
+            } else {
+                const prevStart = start;
+                editorTextarea.value = converted;
+                editorTextarea.focus();
+                const safePos = Math.min(prevStart, converted.length);
+                editorTextarea.setSelectionRange(safePos, safePos);
+            }
+
+            renderEditor();
+            triggerAutosave();
+            playClickSound();
+
+            const labels = {
+                lower: 'lowercase',
+                upper: 'UPPERCASE',
+                title: 'Title Case',
+                sentence: 'Sentence case'
+            };
+            if (typeof showUndoToast === 'function') {
+                showUndoToast(`Converted to ${labels[mode] || mode}`, 'case');
+            }
+        }
+
+        const editorCaseDropdown = document.getElementById('editorCaseDropdown');
+        const editorCaseBtn = document.getElementById('editorCaseBtn');
+        const editorCaseMenu = document.getElementById('editorCaseMenu');
+        let caseMenuActiveIndex = -1;
+
+        function getCaseMenuItems() {
+            if (!editorCaseMenu) return [];
+            return Array.from(editorCaseMenu.querySelectorAll('.pane-dropdown-item[data-case]'));
+        }
+
+        function focusCaseMenuItem(index) {
+            const items = getCaseMenuItems();
+            if (!items.length) return;
+            if (index < 0) index = items.length - 1;
+            if (index >= items.length) index = 0;
+            caseMenuActiveIndex = index;
+            items.forEach((it, i) => {
+                if (i === index) {
+                    it.classList.add('focused');
+                    it.focus();
+                } else {
+                    it.classList.remove('focused');
+                }
+            });
+        }
+
+        function toggleEditorCaseMenu(forceState) {
+            if (!editorCaseDropdown || !editorCaseMenu) return;
+            const currentState = editorCaseDropdown.classList.contains('open');
+            const shouldOpen = forceState !== undefined ? forceState : !currentState;
+
+            if (shouldOpen) {
+                if (typeof toggleEditorAiMenu === 'function') toggleEditorAiMenu(false);
+                const pDropdown = document.getElementById('previewCopyDropdown');
+                const pMenu = document.getElementById('previewCopyMenu');
+                const pBtn = document.getElementById('previewCopyBtn');
+                if (pDropdown) pDropdown.classList.remove('open');
+                if (pMenu) pMenu.classList.remove('show');
+                if (pBtn) pBtn.setAttribute('aria-expanded', 'false');
+
+                editorCaseDropdown.classList.add('open');
+                editorCaseMenu.classList.add('show');
+                if (editorCaseBtn) editorCaseBtn.setAttribute('aria-expanded', 'true');
+                focusCaseMenuItem(0);
+            } else {
+                editorCaseDropdown.classList.remove('open');
+                editorCaseMenu.classList.remove('show');
+                if (editorCaseBtn) editorCaseBtn.setAttribute('aria-expanded', 'false');
+                caseMenuActiveIndex = -1;
+            }
+        }
+
+        if (editorCaseBtn) {
+            editorCaseBtn.onclick = (e) => {
+                e.stopPropagation();
+                toggleEditorCaseMenu();
+            };
+
+            editorCaseBtn.addEventListener('keydown', (e) => {
+                if (e.key === 'ArrowDown' || e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    toggleEditorCaseMenu(true);
+                    focusCaseMenuItem(0);
+                } else if (e.key === 'ArrowUp') {
+                    e.preventDefault();
+                    toggleEditorCaseMenu(true);
+                    focusCaseMenuItem(getCaseMenuItems().length - 1);
+                }
+            });
+        }
+
+        if (editorCaseMenu) {
+            editorCaseMenu.addEventListener('keydown', (e) => {
+                const items = getCaseMenuItems();
+                if (!items.length) return;
+                switch (e.key) {
+                    case 'ArrowDown':
+                        e.preventDefault();
+                        focusCaseMenuItem(caseMenuActiveIndex + 1);
+                        break;
+                    case 'ArrowUp':
+                        e.preventDefault();
+                        focusCaseMenuItem(caseMenuActiveIndex - 1);
+                        break;
+                    case 'Home':
+                        e.preventDefault();
+                        focusCaseMenuItem(0);
+                        break;
+                    case 'End':
+                        e.preventDefault();
+                        focusCaseMenuItem(items.length - 1);
+                        break;
+                    case 'Escape':
+                        e.preventDefault();
+                        toggleEditorCaseMenu(false);
+                        if (editorCaseBtn) editorCaseBtn.focus();
+                        break;
+                    case 'Tab':
+                        toggleEditorCaseMenu(false);
+                        break;
+                }
+            });
+
+            editorCaseMenu.querySelectorAll('.pane-dropdown-item[data-case]').forEach(item => {
+                item.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    const mode = item.getAttribute('data-case');
+                    toggleEditorCaseMenu(false);
+                    if (mode) applyCaseTransform(mode);
+                });
+            });
+        }
 
         // Mobile AI Format Button
         const mobileAiFormatBtn = document.getElementById('mobileAiFormatBtn');
@@ -7493,6 +7758,7 @@ Do not wrap the JSON output in markdown formatting (do not include \`\`\`json or
             if (pBtn) pBtn.setAttribute('aria-expanded', 'false');
 
             if (shouldOpen) {
+                if (typeof toggleEditorCaseMenu === 'function') toggleEditorCaseMenu(false);
                 editorAiDropdown.classList.add('open');
                 editorAiMenu.classList.add('show');
                 editorAiBtn.setAttribute('aria-expanded', 'true');
@@ -7943,7 +8209,7 @@ Do not wrap the JSON output in markdown formatting (do not include \`\`\`json or
         // Register Service Worker with instant update check
         if ('serviceWorker' in navigator) {
             window.addEventListener('load', () => {
-                navigator.serviceWorker.register('./sw.js?v=2.8.9', { updateViaCache: 'none' })
+                navigator.serviceWorker.register('./sw.js?v=2.8.11', { updateViaCache: 'none' })
                     .then((reg) => {
                         console.log('[ZenWrite PWA] Service Worker registered with scope:', reg.scope);
                         reg.update(); // Check for fresh worker immediately
@@ -8730,6 +8996,9 @@ Do not wrap the JSON output in markdown formatting (do not include \`\`\`json or
         document.addEventListener('click', (e) => {
             if (previewCopyDropdown && !previewCopyDropdown.contains(e.target)) {
                 closePreviewCopyMenu();
+            }
+            if (editorCaseDropdown && !editorCaseDropdown.contains(e.target)) {
+                if (typeof toggleEditorCaseMenu === 'function') toggleEditorCaseMenu(false);
             }
             if (editorAiDropdown && !editorAiDropdown.contains(e.target)) {
                 if (editorAiMenu) editorAiMenu.classList.remove('show');

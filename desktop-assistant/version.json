@@ -1,8 +1,8 @@
 {
-  "version": "2.8.4",
+  "version": "2.8.5",
   "releasedAt": "2026-12-17",
-  "notes": "Added full arrow & keyboard navigation (↑↓←→, Tab, Home/End, PageUp/PageDown, Enter, Backspace, Esc) across Main Menu, Translate 2D chip grid, Result Preview & Settings, plus Win32 foreground focus handoff and lone-Alt menu-mode protection.",
+  "notes": "Added instant offline Change Case (lowercase, UPPERCASE, Title Case, Sentence case) via expandable 'C' menu with arrow-navigable chips in Windows Quick Assist (0ms replace) and synced to Web Editor.",
   "exeUrl": "https://raw.githubusercontent.com/khalifa-branding/ZenWrite/main/desktop-assistant/ZenWriteQuickAssist.exe",
   "zipUrl": "https://github.com/khalifa-branding/ZenWrite/raw/main/ZenWrite-QuickAssist-Windows.zip",
-  "sha256": "21ab5302480116b2b707966692f9b2f2b6bb907a8e5542a9c7678e170e064d50"
+  "sha256": "b5ce2981f679cf1774ccc9f3572c3bb13338fc7a8bcd0f7c7e7ddc779c8e91ec"
 }

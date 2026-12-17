@@ -28,8 +28,8 @@ using System.Windows.Shapes;
 using Microsoft.Win32;
 using WinForms = System.Windows.Forms;
 
-[assembly: System.Reflection.AssemblyVersion("2.8.4.0")]
-[assembly: System.Reflection.AssemblyFileVersion("2.8.4.0")]
+[assembly: System.Reflection.AssemblyVersion("2.8.5.0")]
+[assembly: System.Reflection.AssemblyFileVersion("2.8.5.0")]
 [assembly: System.Reflection.AssemblyProduct("ZenWrite Quick Assist")]
 
 namespace ZenWriteQuickAssist
@@ -1238,6 +1238,132 @@ namespace ZenWriteQuickAssist
         }
     }
 
+    internal static class TextCaseConverter
+    {
+        private static readonly Regex TitleWordRx = new Regex(@"[\p{L}][\p{L}\p{Mn}'\u2019]*");
+        private static readonly Regex LineSplitRx = new Regex(@"(\r?\n)");
+        private static readonly Regex PronounIRx = new Regex(@"(?<![\p{L}\p{N}_])i(?=(?:['\u2019](?:m|ve|ll|d))?(?![\p{L}\p{N}_]))");
+        private static readonly HashSet<string> MinorTitleWords = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "a", "an", "and", "as", "at", "but", "by", "for", "from",
+            "in", "into", "nor", "of", "on", "onto", "or", "per",
+            "the", "to", "via", "with"
+        };
+
+        public static string Convert(string input, string mode)
+        {
+            if (string.IsNullOrEmpty(input)) return input ?? "";
+            System.Globalization.CultureInfo culture = System.Globalization.CultureInfo.CurrentCulture;
+            switch ((mode ?? "").Trim().ToLowerInvariant())
+            {
+                case "lower":
+                    return input.ToLower(culture);
+                case "upper":
+                    return input.ToUpper(culture);
+                case "title":
+                    return ConvertTitleCase(input, culture);
+                case "sentence":
+                    return ConvertSentenceCase(input, culture);
+                default:
+                    return input;
+            }
+        }
+
+        private static string ConvertTitleCase(string input, System.Globalization.CultureInfo culture)
+        {
+            string[] segments = LineSplitRx.Split(input);
+            StringBuilder sb = new StringBuilder(input.Length);
+            for (int s = 0; s < segments.Length; s++)
+            {
+                string seg = segments[s];
+                if (seg.Length == 0 || seg == "\n" || seg == "\r\n")
+                {
+                    sb.Append(seg);
+                    continue;
+                }
+
+                MatchCollection matches = TitleWordRx.Matches(seg);
+                if (matches.Count == 0)
+                {
+                    sb.Append(seg);
+                    continue;
+                }
+
+                int cursor = 0;
+                for (int i = 0; i < matches.Count; i++)
+                {
+                    Match m = matches[i];
+                    if (m.Index > cursor)
+                    {
+                        sb.Append(seg, cursor, m.Index - cursor);
+                    }
+
+                    string lower = m.Value.ToLower(culture);
+                    bool isFirst = (i == 0);
+                    bool isLast = (i == matches.Count - 1);
+                    bool afterBreak = false;
+
+                    for (int p = m.Index - 1; p >= 0; p--)
+                    {
+                        char ch = seg[p];
+                        if (char.IsWhiteSpace(ch) || ch == '"' || ch == '\'' || ch == '\u201C' || ch == '\u2018' || ch == '(' || ch == '[')
+                        {
+                            continue;
+                        }
+                        if (ch == ':' || ch == '.' || ch == '!' || ch == '?' || ch == '\u2014' || ch == '\u2013')
+                        {
+                            afterBreak = true;
+                        }
+                        break;
+                    }
+
+                    if (!isFirst && !isLast && !afterBreak && MinorTitleWords.Contains(lower))
+                    {
+                        sb.Append(lower);
+                    }
+                    else
+                    {
+                        sb.Append(char.ToUpper(lower[0], culture));
+                        if (lower.Length > 1) sb.Append(lower, 1, lower.Length - 1);
+                    }
+                    cursor = m.Index + m.Length;
+                }
+                if (cursor < seg.Length)
+                {
+                    sb.Append(seg, cursor, seg.Length - cursor);
+                }
+            }
+            return sb.ToString();
+        }
+
+        private static string ConvertSentenceCase(string input, System.Globalization.CultureInfo culture)
+        {
+            char[] chars = input.ToLower(culture).ToCharArray();
+            bool capNext = true;
+            for (int i = 0; i < chars.Length; i++)
+            {
+                char ch = chars[i];
+                if (char.IsLetter(ch))
+                {
+                    if (capNext)
+                    {
+                        chars[i] = char.ToUpper(ch, culture);
+                        capNext = false;
+                    }
+                }
+                else if (ch == '.' || ch == '!' || ch == '?' || ch == '\n' || ch == '\r')
+                {
+                    capNext = true;
+                }
+                else if (char.IsDigit(ch))
+                {
+                    capNext = false;
+                }
+            }
+            return PronounIRx.Replace(new string(chars), "I");
+        }
+    }
+
     public class AiResult
     {
         public bool Ok;
@@ -1801,7 +1927,7 @@ namespace ZenWriteQuickAssist
 
     internal static class UpdateEngine
     {
-        public const string CurrentVersion = "2.8.4";
+        public const string CurrentVersion = "2.8.5";
         public const string ManifestUrl = "https://raw.githubusercontent.com/khalifa-branding/ZenWrite/main/desktop-assistant/version.json";
         private static readonly HttpClient UpdateHttp = new HttpClient { Timeout = TimeSpan.FromSeconds(12) };
 
@@ -2099,8 +2225,10 @@ namespace ZenWriteQuickAssist
         private TargetAppContext _ctx;
         private Border _cardBorder;
         private StackPanel _rootPanel;
+        private bool _showCase;
         private bool _showTranslate;
         private bool _showCustom;
+        private bool _caseFocusActive;
         private bool _langFocusActive;
         private string _currentMode; // "menu", "loading", "result"
         private string _activeAction;
@@ -2114,12 +2242,16 @@ namespace ZenWriteQuickAssist
 
         // Keyboard navigation state
         private int _selectedMenuIndex;
+        private int _selectedCaseIndex;
         private int _selectedLangIndex;
         private int _selectedResultBtn;
         private bool _isErrorResult;
 
         internal int SelectedMenuIndex { get { return _selectedMenuIndex; } }
+        internal int SelectedCaseIndex { get { return _selectedCaseIndex; } }
         internal int SelectedLangIndex { get { return _selectedLangIndex; } }
+        internal bool IsCaseExpanded { get { return _showCase; } }
+        internal bool IsCaseFocusActive { get { return _caseFocusActive; } }
         internal bool IsTranslateExpanded { get { return _showTranslate; } }
         internal bool IsLangFocusActive { get { return _langFocusActive; } }
         internal int MenuEntryCount { get { return _menuEntries.Count; } }
@@ -2137,12 +2269,23 @@ namespace ZenWriteQuickAssist
         }
 
         private readonly List<MenuNavEntry> _menuEntries = new List<MenuNavEntry>();
+        private readonly List<System.Windows.Controls.Button> _caseChipButtons = new List<System.Windows.Controls.Button>();
         private readonly List<System.Windows.Controls.Button> _langChipButtons = new List<System.Windows.Controls.Button>();
         private readonly List<System.Windows.Controls.Button> _resultActionButtons = new List<System.Windows.Controls.Button>();
         private readonly List<Action> _resultActionInvokers = new List<Action>();
         private ScrollViewer _previewScrollViewer;
         private System.Windows.Controls.TextBox _refineInputBox;
         private System.Windows.Controls.Button _copyResultBtn;
+
+        private static readonly string[] CaseOptionLabels = new string[]
+        {
+            "lowercase", "UPPERCASE", "Title Case", "Sentence case"
+        };
+
+        private static readonly string[] CaseOptionIds = new string[]
+        {
+            "lower", "upper", "title", "sentence"
+        };
 
         private static readonly string[] TranslateLanguages = new string[]
         {
@@ -2286,12 +2429,15 @@ namespace ZenWriteQuickAssist
         public void ShowForContext(TargetAppContext ctx)
         {
             _ctx = ctx;
+            _showCase = false;
             _showTranslate = false;
             bool hasText = ctx != null && !string.IsNullOrWhiteSpace(ctx.CapturedText);
             bool hasThread = ctx != null && (!string.IsNullOrWhiteSpace(ctx.ThreadContext) || !string.IsNullOrWhiteSpace(ctx.WindowImageBase64));
             _showCustom = !hasText && !hasThread;
+            _caseFocusActive = false;
             _langFocusActive = false;
             _selectedMenuIndex = 0;
+            _selectedCaseIndex = 0;
             _selectedLangIndex = 0;
             _selectedResultBtn = 2;
             _isErrorResult = false;
@@ -2328,12 +2474,15 @@ namespace ZenWriteQuickAssist
         internal void LoadContextForTest(TargetAppContext ctx)
         {
             _ctx = ctx;
+            _showCase = false;
             _showTranslate = false;
             bool hasText = ctx != null && !string.IsNullOrWhiteSpace(ctx.CapturedText);
             bool hasThread = ctx != null && (!string.IsNullOrWhiteSpace(ctx.ThreadContext) || !string.IsNullOrWhiteSpace(ctx.WindowImageBase64));
             _showCustom = !hasText && !hasThread;
+            _caseFocusActive = false;
             _langFocusActive = false;
             _selectedMenuIndex = 0;
+            _selectedCaseIndex = 0;
             _selectedLangIndex = 0;
             _selectedResultBtn = 2;
             _isErrorResult = false;
@@ -2468,7 +2617,17 @@ namespace ZenWriteQuickAssist
             }
         }
 
+        private void UpdateCaseChipSelection()
+        {
+            UpdateChipListSelection(_caseChipButtons, _caseFocusActive, _selectedCaseIndex);
+        }
+
         private void UpdateLangChipSelection()
+        {
+            UpdateChipListSelection(_langChipButtons, _langFocusActive, _selectedLangIndex);
+        }
+
+        private void UpdateChipListSelection(List<System.Windows.Controls.Button> chips, bool focusActive, int selectedIndex)
         {
             string accentHex = _ctx != null ? _ctx.AccentHex : "#00A884";
             SolidColorBrush accentBrush = BrushFromHex(accentHex);
@@ -2476,11 +2635,11 @@ namespace ZenWriteQuickAssist
             SolidColorBrush normalBg = BrushFromHex("#16191B");
             SolidColorBrush selBg = BrushFromHex("#2B323A");
 
-            for (int i = 0; i < _langChipButtons.Count; i++)
+            for (int i = 0; i < chips.Count; i++)
             {
-                bool isSel = _langFocusActive && i == _selectedLangIndex;
-                _langChipButtons[i].BorderBrush = isSel ? accentBrush : normalBorder;
-                _langChipButtons[i].Background = isSel ? selBg : normalBg;
+                bool isSel = focusActive && i == selectedIndex;
+                chips[i].BorderBrush = isSel ? accentBrush : normalBorder;
+                chips[i].Background = isSel ? selBg : normalBg;
             }
         }
 
@@ -2513,22 +2672,32 @@ namespace ZenWriteQuickAssist
             }
         }
 
+        private int FindVerticalCaseChip(int currentIndex, int direction)
+        {
+            return FindVerticalChip(_caseChipButtons, currentIndex, direction, 2);
+        }
+
         private int FindVerticalLangChip(int currentIndex, int direction)
         {
-            if (_langChipButtons.Count == 0 || currentIndex < 0 || currentIndex >= _langChipButtons.Count) return -1;
+            return FindVerticalChip(_langChipButtons, currentIndex, direction, 3);
+        }
+
+        private int FindVerticalChip(List<System.Windows.Controls.Button> chips, int currentIndex, int direction, int approxCols)
+        {
+            if (chips.Count == 0 || currentIndex < 0 || currentIndex >= chips.Count) return -1;
             try
             {
-                System.Windows.Controls.Button curBtn = _langChipButtons[currentIndex];
+                System.Windows.Controls.Button curBtn = chips[currentIndex];
                 System.Windows.Point curPt = curBtn.TranslatePoint(new System.Windows.Point(curBtn.ActualWidth / 2.0, curBtn.ActualHeight / 2.0), _rootPanel);
 
                 int bestIdx = -1;
                 double bestRowDist = double.MaxValue;
                 double bestColDist = double.MaxValue;
 
-                for (int i = 0; i < _langChipButtons.Count; i++)
+                for (int i = 0; i < chips.Count; i++)
                 {
                     if (i == currentIndex) continue;
-                    System.Windows.Controls.Button b = _langChipButtons[i];
+                    System.Windows.Controls.Button b = chips[i];
                     System.Windows.Point p = b.TranslatePoint(new System.Windows.Point(b.ActualWidth / 2.0, b.ActualHeight / 2.0), _rootPanel);
                     double dy = p.Y - curPt.Y;
                     if (direction > 0 && dy <= 6.0) continue;
@@ -2547,8 +2716,8 @@ namespace ZenWriteQuickAssist
             }
             catch
             {
-                int fallback = currentIndex + (direction > 0 ? 3 : -3);
-                return (fallback >= 0 && fallback < _langChipButtons.Count) ? fallback : -1;
+                int fallback = currentIndex + (direction > 0 ? approxCols : -approxCols);
+                return (fallback >= 0 && fallback < chips.Count) ? fallback : -1;
             }
         }
 
@@ -2616,8 +2785,10 @@ namespace ZenWriteQuickAssist
                         return true;
                     }
                 }
-                if (_currentMode == "menu" && _langFocusActive)
+                if (_currentMode == "menu" && (_caseFocusActive || _langFocusActive))
                 {
+                    _caseFocusActive = false;
+                    _showCase = false;
                     _langFocusActive = false;
                     _showTranslate = false;
                     RenderMenu();
@@ -2689,6 +2860,71 @@ namespace ZenWriteQuickAssist
             {
                 bool hasText = _ctx != null && !string.IsNullOrWhiteSpace(_ctx.CapturedText);
 
+                // Sub-mode: Navigating Change case chips with arrows
+                if (_showCase && _caseFocusActive && _caseChipButtons.Count > 0)
+                {
+                    int n = _caseChipButtons.Count;
+                    if (key == Key.Right || (key == Key.Tab && !shift))
+                    {
+                        _selectedCaseIndex = (_selectedCaseIndex + 1) % n;
+                        UpdateCaseChipSelection();
+                        return true;
+                    }
+                    if (key == Key.Left || (key == Key.Tab && shift))
+                    {
+                        _selectedCaseIndex = (_selectedCaseIndex - 1 + n) % n;
+                        UpdateCaseChipSelection();
+                        return true;
+                    }
+                    if (key == Key.Down)
+                    {
+                        int below = FindVerticalCaseChip(_selectedCaseIndex, 1);
+                        if (below >= 0)
+                        {
+                            _selectedCaseIndex = below;
+                            UpdateCaseChipSelection();
+                        }
+                        else
+                        {
+                            // Step down out of case grid to Translate / Custom row
+                            _caseFocusActive = false;
+                            MoveMenuSelection(1);
+                            UpdateCaseChipSelection();
+                        }
+                        return true;
+                    }
+                    if (key == Key.Up)
+                    {
+                        int above = FindVerticalCaseChip(_selectedCaseIndex, -1);
+                        if (above >= 0)
+                        {
+                            _selectedCaseIndex = above;
+                            UpdateCaseChipSelection();
+                        }
+                        else
+                        {
+                            // Step back up to Change case row
+                            _caseFocusActive = false;
+                            UpdateMenuVisualSelection();
+                            UpdateCaseChipSelection();
+                        }
+                        return true;
+                    }
+                    if (key == Key.Back)
+                    {
+                        _caseFocusActive = false;
+                        _showCase = false;
+                        RenderMenu();
+                        if (IsVisible) PositionNearCursor(_ctx.CursorPos);
+                        return true;
+                    }
+                    if (key == Key.Enter || key == Key.Space)
+                    {
+                        ApplyCaseChange(CaseOptionIds[_selectedCaseIndex]);
+                        return true;
+                    }
+                }
+
                 // Sub-mode: Navigating Translate language chips with arrows
                 if (_showTranslate && _langFocusActive && _langChipButtons.Count > 0)
                 {
@@ -2758,6 +2994,14 @@ namespace ZenWriteQuickAssist
                 // Vertical arrow / Tab / Home / End navigation in main menu
                 if (key == Key.Down || (key == Key.Tab && !shift))
                 {
+                    if (_showCase && _selectedMenuIndex >= 0 && _selectedMenuIndex < _menuEntries.Count && _menuEntries[_selectedMenuIndex].Id == "change-case" && _caseChipButtons.Count > 0)
+                    {
+                        _caseFocusActive = true;
+                        _selectedCaseIndex = 0;
+                        UpdateMenuVisualSelection();
+                        UpdateCaseChipSelection();
+                        return true;
+                    }
                     if (_showTranslate && _selectedMenuIndex >= 0 && _selectedMenuIndex < _menuEntries.Count && _menuEntries[_selectedMenuIndex].Id == "translate" && _langChipButtons.Count > 0)
                     {
                         _langFocusActive = true;
@@ -2796,10 +3040,24 @@ namespace ZenWriteQuickAssist
                     if (_selectedMenuIndex >= 0 && _selectedMenuIndex < _menuEntries.Count)
                     {
                         MenuNavEntry cur = _menuEntries[_selectedMenuIndex];
+                        if (cur.Id == "change-case" && hasText)
+                        {
+                            _showCase = true;
+                            _showTranslate = false;
+                            _showCustom = false;
+                            _langFocusActive = false;
+                            _caseFocusActive = true;
+                            _selectedCaseIndex = 0;
+                            RenderMenu();
+                            if (IsVisible) PositionNearCursor(_ctx.CursorPos);
+                            return true;
+                        }
                         if (cur.Id == "translate" && hasText)
                         {
                             _showTranslate = true;
+                            _showCase = false;
                             _showCustom = false;
+                            _caseFocusActive = false;
                             _langFocusActive = true;
                             _selectedLangIndex = 0;
                             RenderMenu();
@@ -2809,7 +3067,9 @@ namespace ZenWriteQuickAssist
                         if (cur.Id == "custom")
                         {
                             _showCustom = true;
+                            _showCase = false;
                             _showTranslate = false;
+                            _caseFocusActive = false;
                             _langFocusActive = false;
                             RenderMenu();
                             if (IsVisible) PositionNearCursor(_ctx.CursorPos);
@@ -2820,10 +3080,12 @@ namespace ZenWriteQuickAssist
                 }
                 if (key == Key.Left)
                 {
-                    if (_showTranslate || _showCustom)
+                    if (_showCase || _showTranslate || _showCustom)
                     {
+                        _showCase = false;
                         _showTranslate = false;
                         _showCustom = false;
+                        _caseFocusActive = false;
                         _langFocusActive = false;
                         RenderMenu();
                         if (IsVisible) PositionNearCursor(_ctx.CursorPos);
@@ -2837,6 +3099,22 @@ namespace ZenWriteQuickAssist
                         _menuEntries[_selectedMenuIndex].Invoke();
                         return true;
                     }
+                }
+
+                // Direct 'C' shortcut for Change case (instant offline transform)
+                if (key == Key.C && hasText)
+                {
+                    _showCase = !_showCase;
+                    _showTranslate = false;
+                    _showCustom = false;
+                    _langFocusActive = false;
+                    _caseFocusActive = _showCase;
+                    int cIdx = FindMenuIndexById("change-case");
+                    if (cIdx >= 0) _selectedMenuIndex = cIdx;
+                    _selectedCaseIndex = 0;
+                    RenderMenu();
+                    if (IsVisible) PositionNearCursor(_ctx.CursorPos);
+                    return true;
                 }
 
                 // Direct 'R' shortcut for Write a reply (WhatsApp / Email / Chat apps)
@@ -2855,7 +3133,9 @@ namespace ZenWriteQuickAssist
                     if (digit == "0")
                     {
                         _showCustom = !_showCustom;
+                        _showCase = false;
                         _showTranslate = false;
+                        _caseFocusActive = false;
                         _langFocusActive = false;
                         int customIdx = FindMenuIndexById("custom");
                         if (customIdx >= 0) _selectedMenuIndex = customIdx;
@@ -2867,7 +3147,9 @@ namespace ZenWriteQuickAssist
                     if (digit == "9" && hasText)
                     {
                         _showTranslate = !_showTranslate;
+                        _showCase = false;
                         _showCustom = false;
+                        _caseFocusActive = false;
                         _langFocusActive = _showTranslate;
                         int trIdx = FindMenuIndexById("translate");
                         if (trIdx >= 0) _selectedMenuIndex = trIdx;
@@ -3025,11 +3307,20 @@ namespace ZenWriteQuickAssist
             }
         }
 
+        private void ApplyCaseChange(string mode)
+        {
+            string source = (_ctx != null ? _ctx.CapturedText : "") ?? "";
+            if (string.IsNullOrEmpty(source)) return;
+            string converted = TextCaseConverter.Convert(source, mode);
+            ApplyResultToTarget(converted);
+        }
+
         private void RenderMenu()
         {
             _currentMode = "menu";
             _rootPanel.Children.Clear();
             _menuEntries.Clear();
+            _caseChipButtons.Clear();
             _langChipButtons.Clear();
             _resultActionButtons.Clear();
             _resultActionInvokers.Clear();
@@ -3124,11 +3415,53 @@ namespace ZenWriteQuickAssist
                 Margin = new Thickness(14, 5, 14, 5)
             });
 
+            // Change case toggle row (instant offline transform)
+            Action toggleCase = () =>
+            {
+                _showCase = !_showCase;
+                _showTranslate = false;
+                _showCustom = false;
+                _langFocusActive = false;
+                _caseFocusActive = _showCase;
+                _selectedCaseIndex = 0;
+                int caseIdx = FindMenuIndexById("change-case");
+                if (caseIdx >= 0) _selectedMenuIndex = caseIdx;
+                RenderMenu();
+                PositionNearCursor(_ctx.CursorPos);
+            };
+            MenuNavEntry caseEntry = AddMenuRow("change-case", "Change case  " + (_showCase ? "\u25BE" : "\u25B8"), "C", hasText, false, toggleCase);
+            _rootPanel.Children.Add(caseEntry.Button);
+
+            if (_showCase && hasText)
+            {
+                WrapPanel caseWrap = new WrapPanel { Margin = new Thickness(14, 4, 14, 6), MaxWidth = 286 };
+                for (int i = 0; i < CaseOptionLabels.Length; i++)
+                {
+                    int chipIdx = i;
+                    string label = CaseOptionLabels[i];
+                    string modeId = CaseOptionIds[i];
+                    System.Windows.Controls.Button chip = MakeChipButton(label);
+                    chip.MouseEnter += (s, e) =>
+                    {
+                        _caseFocusActive = true;
+                        _selectedCaseIndex = chipIdx;
+                        UpdateMenuVisualSelection();
+                        UpdateCaseChipSelection();
+                    };
+                    chip.Click += (s, e) => ApplyCaseChange(modeId);
+                    _caseChipButtons.Add(chip);
+                    caseWrap.Children.Add(chip);
+                }
+                _rootPanel.Children.Add(caseWrap);
+            }
+
             // Translate toggle row
             Action toggleTranslate = () =>
             {
                 _showTranslate = !_showTranslate;
+                _showCase = false;
                 _showCustom = false;
+                _caseFocusActive = false;
                 _langFocusActive = _showTranslate;
                 _selectedLangIndex = 0;
                 int trIdx = FindMenuIndexById("translate");
@@ -3166,7 +3499,9 @@ namespace ZenWriteQuickAssist
             Action toggleCustom = () =>
             {
                 _showCustom = !_showCustom;
+                _showCase = false;
                 _showTranslate = false;
+                _caseFocusActive = false;
                 _langFocusActive = false;
                 int cIdx = FindMenuIndexById("custom");
                 if (cIdx >= 0) _selectedMenuIndex = cIdx;
@@ -3226,11 +3561,16 @@ namespace ZenWriteQuickAssist
                 _selectedMenuIndex = FirstEnabledIndex(flags);
             }
             UpdateMenuVisualSelection();
+            UpdateCaseChipSelection();
             UpdateLangChipSelection();
 
             // Footer hint
             string footerText;
-            if (_showTranslate && _langFocusActive)
+            if (_showCase && _caseFocusActive)
+            {
+                footerText = "\u2190\u2192\u2191\u2193 Pick case  \u00B7  Enter Apply instantly  \u00B7  Backspace Back";
+            }
+            else if (_showTranslate && _langFocusActive)
             {
                 footerText = "\u2190\u2192\u2191\u2193 Pick language  \u00B7  Enter Translate  \u00B7  Esc Back";
             }
@@ -4879,26 +5219,26 @@ namespace ZenWriteQuickAssist
                 if (QuickMenuWindow.StepEnabledIndex(mixedFlags, 2, -1) != 0) throw new Exception("Skip disabled backward failed");
                 if (QuickMenuWindow.LastEnabledIndex(mixedFlags) != 2) throw new Exception("LastEnabledIndex failed");
 
-                // Exercise live Antigravity menu (10 rows: Core 1-8 + Translate + Custom)
+                // Exercise live Antigravity menu (11 rows: Core 1-8 + Change case + Translate + Custom)
                 agy.CapturedText = "test draft text";
                 w.LoadContextForTest(agy);
-                if (w.MenuEntryCount != 10 || w.SelectedMenuIndex != 0) throw new Exception("Antigravity initial menu mismatch");
+                if (w.MenuEntryCount != 11 || w.SelectedMenuIndex != 0) throw new Exception("Antigravity initial menu mismatch");
                 if (!w.HandleKey(Key.Down, Key.None, false, false) || w.SelectedMenuIndex != 1) throw new Exception("Down arrow failed");
                 if (!w.HandleKey(Key.Up, Key.None, false, false) || w.SelectedMenuIndex != 0) throw new Exception("Up arrow failed");
-                if (!w.HandleKey(Key.Up, Key.None, false, false) || w.SelectedMenuIndex != 9) throw new Exception("Wrap-up arrow failed");
+                if (!w.HandleKey(Key.Up, Key.None, false, false) || w.SelectedMenuIndex != 10) throw new Exception("Wrap-up arrow failed");
                 if (!w.HandleKey(Key.System, Key.Down, false, true) || w.SelectedMenuIndex != 0) throw new Exception("Key.System Down arrow failed");
-                if (!w.HandleKey(Key.End, Key.None, false, false) || w.SelectedMenuIndex != 9) throw new Exception("End key failed");
-                if (!w.HandleKey(Key.Up, Key.None, false, false) || w.SelectedMenuIndex != 8) throw new Exception("Step to Translate failed");
+                if (!w.HandleKey(Key.End, Key.None, false, false) || w.SelectedMenuIndex != 10) throw new Exception("End key failed");
+                if (!w.HandleKey(Key.Up, Key.None, false, false) || w.SelectedMenuIndex != 9) throw new Exception("Step to Translate failed");
                 if (!w.HandleKey(Key.Right, Key.None, false, false) || !w.IsTranslateExpanded || !w.IsLangFocusActive || w.SelectedLangIndex != 0) throw new Exception("Right expand Translate failed");
                 if (!w.HandleKey(Key.Right, Key.None, false, false) || w.SelectedLangIndex != 1) throw new Exception("Translate Right chip failed");
                 if (!w.HandleKey(Key.Left, Key.None, false, false) || w.SelectedLangIndex != 0) throw new Exception("Translate Left chip failed");
                 if (!w.HandleKey(Key.Back, Key.None, false, false) || w.IsTranslateExpanded || w.IsLangFocusActive) throw new Exception("Translate Back collapse failed");
 
-                // Exercise live WhatsApp menu (11 rows: Write a reply + Core 1-8 + Translate + Custom)
+                // Exercise live WhatsApp menu (12 rows: Write a reply + Core 1-8 + Change case + Translate + Custom)
                 wa.CapturedText = "";
                 w.LoadContextForTest(wa);
-                if (w.MenuEntryCount != 11 || w.SelectedMenuIndex != 0) throw new Exception("WhatsApp menu Write-a-reply initial row mismatch");
-                if (!w.HandleKey(Key.Down, Key.None, false, false) || w.SelectedMenuIndex != 10) throw new Exception("WhatsApp empty-box skip-disabled to Custom failed");
+                if (w.MenuEntryCount != 12 || w.SelectedMenuIndex != 0) throw new Exception("WhatsApp menu Write-a-reply initial row mismatch");
+                if (!w.HandleKey(Key.Down, Key.None, false, false) || w.SelectedMenuIndex != 11) throw new Exception("WhatsApp empty-box skip-disabled to Custom failed");
                 if (!w.HandleKey(Key.Up, Key.None, false, false) || w.SelectedMenuIndex != 0) throw new Exception("WhatsApp empty-box skip-disabled back to Write-a-reply failed");
                 results.Add("PASS: WPF QuickMenuWindow + live arrow/Key.System/Translate-grid/Write-a-reply navigation verified");
 
@@ -5009,6 +5349,32 @@ namespace ZenWriteQuickAssist
                 if (Native.IsMenuModeTrigger(Native.WM_KEYDOWN, 0x28)) throw new Exception("Down arrow wrongly blocked");
                 if (Native.IsMenuModeTrigger(Native.WM_SYSKEYDOWN, 0x73)) throw new Exception("Alt+F4 wrongly blocked");
                 results.Add("PASS: Win32 menu-mode (SC_KEYMENU / lone Alt) filter blocks Alt only, passes arrows & Alt+F4");
+
+                // 12. Offline Change Case converter & QuickMenuWindow Change case keyboard flow
+                if (TextCaseConverter.Convert("Hello World", "lower") != "hello world")
+                    throw new Exception("TextCaseConverter lower failed");
+                if (TextCaseConverter.Convert("Hello World", "upper") != "HELLO WORLD")
+                    throw new Exception("TextCaseConverter upper failed");
+                if (TextCaseConverter.Convert("HELLO WORLD", "title") != "Hello World")
+                    throw new Exception("TextCaseConverter ALL CAPS -> Title Case failed");
+                if (TextCaseConverter.Convert("the lord of the rings", "title") != "The Lord of the Rings")
+                    throw new Exception("TextCaseConverter minor words Title Case failed");
+                if (TextCaseConverter.Convert("a guide: the art of war", "title") != "A Guide: The Art of War")
+                    throw new Exception("TextCaseConverter colon Title Case failed");
+                if (TextCaseConverter.Convert("HELLO WORLD. i'm here! HOW ARE YOU?", "sentence") != "Hello world. I'm here! How are you?")
+                    throw new Exception("TextCaseConverter Sentence case failed");
+
+                agy.CapturedText = "hello world";
+                w.LoadContextForTest(agy);
+                if (!w.HandleKey(Key.C, Key.None, false, false) || !w.IsCaseExpanded || !w.IsCaseFocusActive || w.SelectedCaseIndex != 0)
+                    throw new Exception("Change case 'C' shortcut failed");
+                if (!w.HandleKey(Key.Right, Key.None, false, false) || w.SelectedCaseIndex != 1)
+                    throw new Exception("Change case Right chip navigation failed");
+                if (!w.HandleKey(Key.Left, Key.None, false, false) || w.SelectedCaseIndex != 0)
+                    throw new Exception("Change case Left chip navigation failed");
+                if (!w.HandleKey(Key.Back, Key.None, false, false) || w.IsCaseExpanded || w.IsCaseFocusActive)
+                    throw new Exception("Change case Back collapse failed");
+                results.Add("PASS: Offline Change Case converter & QuickMenuWindow C-key/arrow chip navigation OK");
 
                 File.WriteAllLines(System.IO.Path.Combine(System.IO.Path.GetTempPath(), "zenwrite-quickassist-selftest.log"), results.ToArray());
                 return 0;
