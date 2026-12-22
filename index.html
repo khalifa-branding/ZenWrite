@@ -4866,31 +4866,79 @@
                 // Initialize default documents
                 createDocument("Welcome to ZenWrite", `# ⚡ Welcome to ZenWrite AI
 
-Your 1-Click AI Transformation Canvas for everyday writing, drafts, and prompt engineering.
+Your all-in-one AI writing assistant across the **Web Editor**, **Chrome Extension**, and **Windows Desktop App** — fast, private, and free with your own Gemini API key.
 
 ---
 
-### 🚀 How to use ZenWrite in 3 simple steps:
+### 🔑 Quick Setup (1 Minute — Free Gemini API Key)
 
-1. **📋 Paste or Type Anything**:
-   Paste any rough note, messy email, unstructured thought, agent output, or draft into this editor.
-
-2. **🪄 Choose Your Desired AI Action**:
-   Tap or click any AI tool from the toolbar above your keyboard or the **✨ AI Actions** menu:
-   - **✨ 5-Part Master Prompt**: Turns rough ideas into high-performing prompts for ChatGPT/Claude.
-   - **🤖 Agent Counter-Prompt**: Generates context-aware next-turn instructions for coding agents.
-   - **✍️ Polish & Rephrase**: Elevates vocabulary, clarity, and stylistic flow instantly.
-   - **📝 AI Proofreader**: Corrects spelling, grammar, and sentence structure.
-   - **🎭 Change Tone**: Shifts text to Professional 👔, Casual ☕, Persuasive 🎯, or Urgent ⚡.
-   - **💡 Explain Concept**: Explains complex topics in simple, easy-to-understand words.
-   - **🌐 Instant Translation**: Translates into Spanish, French, German, Japanese, Chinese, or Arabic.
-
-3. **📤 1-Click Copy & Export**:
-   Copy your polished output with 1 tap and paste it directly into **WhatsApp, Gmail, ChatGPT, Slack, LinkedIn, Word, or Terminal**!
+1. Open [Google AI Studio API Keys](https://aistudio.google.com/app/apikey) and sign in with your Google account.
+2. Click **Create API key** and copy it.
+3. Paste your key into **Settings** in the Web Editor, Chrome Extension, or Windows App (you can add multiple comma-separated keys for automatic backup failover).
 
 ---
 
-*Tip: Highlight any sentence to transform just that part, or leave everything unselected to transform your entire text!*`);
+### 🌐 1. ZenWrite Web Editor (Here!)
+
+Type or paste any rough note, email, message, or AI output into the editor, then transform it in one click:
+
+1. **✨ AI Actions Menu**: Run **Polish & Rephrase**, **Correct Grammar & Spelling**, **Make Shorter / Direct**, **Elaborate / Expand**, **6 Tone shifts** (Professional, Casual, Persuasive, Friendly, Urgent, Sarcastic), **Agent Prompt**, **5-Part Master Prompt**, **Agent Counter-Prompt**, **Explain Concept**, or any **Custom Instruction**.
+2. **Aa Change Case (Instant Offline)**: Switch highlighted text (or the full document) to **lowercase**, **UPPERCASE**, **Title Case**, or **Sentence case** with full **Ctrl+Z Undo** support.
+3. **📋 Copy & Export**: Use the **Copy** menu for rich text, HTML, or plain text, or open **Documents** to export your notes.
+
+*Tip: Highlight a single sentence to transform just that part, or leave nothing selected to transform your entire document.*
+
+---
+
+### 🧩 2. Chrome Extension (Browser Apps)
+
+Works inline inside **WhatsApp Web**, **Gmail**, **Outlook Web**, **LinkedIn**, **Slack**, **Telegram**, and any website where you type.
+
+1. Open **Documents** (top-left) and click **Get Extension** to download \`chrome-extension.zip\`.
+2. Unzip \`chrome-extension.zip\` to a folder you will keep (for example, inside \`Documents\`).
+3. In Chrome (or Edge / Brave), go to \`chrome://extensions\` and turn on **Developer mode** (top-right).
+4. Click **Load unpacked** (top-left) and select the unzipped \`chrome-extension\` folder.
+5. Click the **ZenWrite AI** icon in your browser toolbar, paste your Gemini API key, and click **Save Settings**.
+6. Open **WhatsApp Web**, **Gmail**, **Slack**, or any website — click the inline **✨ wand** inside the typing box, or highlight text and **right-click → ZenWrite AI**.
+
+---
+
+### 💻 3. Windows Desktop App — ZenWrite Quick Assist (Alt + Q)
+
+Works natively across **Antigravity**, **WhatsApp Desktop**, **Microsoft Teams**, **Outlook**, **Slack**, **Word**, **Notepad**, **VS Code**, and anywhere else you type on Windows.
+
+1. Open **Documents** (top-left) and click **Get Windows App** to download \`ZenWrite-QuickAssist-Windows.zip\`.
+2. Unzip the file and double-click \`ZenWriteQuickAssist.exe\` (it runs quietly in your **Windows System Tray** near the clock).
+3. Right-click the ZenWrite tray icon → **Settings...**, paste your Gemini API key, and click **Save Settings**.
+4. Turn on your preferred options in Settings: **Floating AI Wand** (recommended), **Instant Replace Mode**, or **Start with Windows**.
+
+#### ✨ How to Use It
+- **Floating AI Wand**: Click inside any typing box (including **WhatsApp Desktop**, **Antigravity**, **Teams**, **Outlook**, and **Word**) and click the glowing ZenWrite wand icon tucked at the right edge of the box.
+- **Global Hotkey**: Press **Alt + Q** inside any app (with text selected, typed in the box, or even an empty chat box to draft a reply).
+- **1-Click Auto-Updater**: Right-click the tray icon → **Check for Updates...** whenever a new version is released.
+
+#### ⌨️ Quick Menu Keyboard Shortcuts
+- **R** — **Write a reply** *(reads the active WhatsApp Desktop / Email / Chat thread automatically — including shared screenshots!)*
+- **1** — Improve my message
+- **2** — Fix spelling and grammar
+- **3** — Rephrase
+- **4** — Make it shorter
+- **5** — Make it longer
+- **6** — Make it friendlier
+- **7** — Make it more formal
+- **8** — **Turn into AI prompt** *(converts rough shorthand into clear instructions for coding agents)*
+- **C** — **Change case** *(instant offline **lowercase**, **UPPERCASE**, **Title Case**, **Sentence case**)*
+- **9** — **Translate** *(8 languages: English, Spanish, French, German, Arabic, Hindi, Japanese, Chinese)*
+- **0** — **Quick draft / Custom instruction** *(works even in an empty typing box)*
+- **Arrows / Tab / Home / End** — Navigate rows and chip grids; **Enter** runs/applies; **Esc** or **Backspace** goes back/closes
+
+---
+
+### ✅ Privacy & Good to Know
+
+- All documents, settings, and API keys are stored **locally on your device only** — never uploaded to a ZenWrite server.
+- WhatsApp Desktop chat snapshots used for **Write a reply (R)** stay strictly in memory and are cleared as soon as the popup closes.
+- Every surface supports **multiple comma-separated Gemini API keys** and automatically rotates across free-tier Gemini models if one hits a rate limit.`);
             } else {
                 renderDocList();
                 setActiveDocument(documents[0].id);
@@ -8209,7 +8257,7 @@ Do not wrap the JSON output in markdown formatting (do not include \`\`\`json or
         // Register Service Worker with instant update check
         if ('serviceWorker' in navigator) {
             window.addEventListener('load', () => {
-                navigator.serviceWorker.register('./sw.js?v=2.8.16', { updateViaCache: 'none' })
+                navigator.serviceWorker.register('./sw.js?v=2.8.17', { updateViaCache: 'none' })
                     .then((reg) => {
                         console.log('[ZenWrite PWA] Service Worker registered with scope:', reg.scope);
                         reg.update(); // Check for fresh worker immediately
