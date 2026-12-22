@@ -269,6 +269,22 @@
             color: #EF4444;
         }
 
+        .doc-guide-badge {
+            display: inline-flex;
+            align-items: center;
+            gap: 3px;
+            font-size: 0.68rem;
+            font-weight: 700;
+            padding: 2px 7px;
+            border-radius: 999px;
+            background: var(--accent-glow);
+            color: var(--accent-color);
+            border: 1px solid var(--accent-color);
+            flex-shrink: 0;
+            line-height: 1.25;
+            white-space: nowrap;
+        }
+
         .sidebar-footer {
             padding: 16px;
             border-top: 1px solid var(--border-color);
@@ -4683,6 +4699,109 @@
         }
 
         // --- Document Management Functions ---
+        const WELCOME_GUIDE_DOC_ID = 'zenwrite-welcome-guide';
+        const WELCOME_GUIDE_TITLE = 'Welcome to ZenWrite';
+        const WELCOME_GUIDE_CONTENT = `# ⚡ Welcome to ZenWrite AI
+
+Your all-in-one AI writing assistant across the **Web Editor**, **Chrome Extension**, and **Windows Desktop App** — fast, private, and free with your own Gemini API key.
+
+---
+
+### 🔑 Quick Setup (1 Minute — Free Gemini API Key)
+
+1. Open [Google AI Studio API Keys](https://aistudio.google.com/app/apikey) and sign in with your Google account.
+2. Click **Create API key** and copy it.
+3. Paste your key into **Settings** in the Web Editor, Chrome Extension, or Windows App (you can add multiple comma-separated keys for automatic backup failover).
+
+---
+
+### 🌐 1. ZenWrite Web Editor (Here!)
+
+Type or paste any rough note, email, message, or AI output into the editor, then transform it in one click:
+
+1. **✨ AI Actions Menu**: Run **Polish & Rephrase**, **Correct Grammar & Spelling**, **Make Shorter / Direct**, **Elaborate / Expand**, **6 Tone shifts** (Professional, Casual, Persuasive, Friendly, Urgent, Sarcastic), **Agent Prompt**, **5-Part Master Prompt**, **Agent Counter-Prompt**, **Explain Concept**, or any **Custom Instruction**.
+2. **Aa Change Case (Instant Offline)**: Switch highlighted text (or the full document) to **lowercase**, **UPPERCASE**, **Title Case**, or **Sentence case** with full **Ctrl+Z Undo** support.
+3. **📋 Copy & Export**: Use the **Copy** menu for rich text, HTML, or plain text, or open **Documents** to export your notes.
+
+*Tip: Highlight a single sentence to transform just that part, or leave nothing selected to transform your entire document.*
+
+---
+
+### 🧩 2. Chrome Extension (Browser Apps)
+
+Works inline inside **WhatsApp Web**, **Gmail**, **Outlook Web**, **LinkedIn**, **Slack**, **Telegram**, and any website where you type.
+
+1. Open **Documents** (top-left) and click **Get Extension** to download \`chrome-extension.zip\`.
+2. Unzip \`chrome-extension.zip\` to a folder you will keep (for example, inside \`Documents\`).
+3. In Chrome (or Edge / Brave), go to \`chrome://extensions\` and turn on **Developer mode** (top-right).
+4. Click **Load unpacked** (top-left) and select the unzipped \`chrome-extension\` folder.
+5. Click the **ZenWrite AI** icon in your browser toolbar, paste your Gemini API key, and click **Save Settings**.
+6. Open **WhatsApp Web**, **Gmail**, **Slack**, or any website — click the inline **✨ wand** inside the typing box, or highlight text and **right-click → ZenWrite AI**.
+
+---
+
+### 💻 3. Windows Desktop App — ZenWrite Quick Assist (Alt + Q)
+
+Works natively across **Antigravity**, **WhatsApp Desktop**, **Microsoft Teams**, **Outlook**, **Slack**, **Word**, **Notepad**, **VS Code**, and anywhere else you type on Windows.
+
+1. Open **Documents** (top-left) and click **Get Windows App** to download \`ZenWrite-QuickAssist-Windows.zip\`.
+2. Unzip the file and double-click \`ZenWriteQuickAssist.exe\` (it runs quietly in your **Windows System Tray** near the clock).
+3. Right-click the ZenWrite tray icon → **Settings...**, paste your Gemini API key, and click **Save Settings**.
+4. Turn on your preferred options in Settings: **Floating AI Wand** (recommended), **Instant Replace Mode**, or **Start with Windows**.
+
+#### ✨ How to Use It
+- **Floating AI Wand**: Click inside any typing box (including **WhatsApp Desktop**, **Antigravity**, **Teams**, **Outlook**, and **Word**) and click the glowing ZenWrite wand icon tucked at the right edge of the box.
+- **Global Hotkey**: Press **Alt + Q** inside any app (with text selected, typed in the box, or even an empty chat box to draft a reply).
+- **1-Click Auto-Updater**: Right-click the tray icon → **Check for Updates...** whenever a new version is released.
+
+#### ⌨️ Quick Menu Keyboard Shortcuts
+- **R** — **Write a reply** *(reads the active WhatsApp Desktop / Email / Chat thread automatically — including shared screenshots!)*
+- **1** — Improve my message
+- **2** — Fix spelling and grammar
+- **3** — Rephrase
+- **4** — Make it shorter
+- **5** — Make it longer
+- **6** — Make it friendlier
+- **7** — Make it more formal
+- **8** — **Turn into AI prompt** *(converts rough shorthand into clear instructions for coding agents)*
+- **C** — **Change case** *(instant offline **lowercase**, **UPPERCASE**, **Title Case**, **Sentence case**)*
+- **9** — **Translate** *(8 languages: English, Spanish, French, German, Arabic, Hindi, Japanese, Chinese)*
+- **0** — **Quick draft / Custom instruction** *(works even in an empty typing box)*
+- **Arrows / Tab / Home / End** — Navigate rows and chip grids; **Enter** runs/applies; **Esc** or **Backspace** goes back/closes
+
+---
+
+### ✅ Privacy & Good to Know
+
+- All documents, settings, and API keys are stored **locally on your device only** — never uploaded to a ZenWrite server.
+- WhatsApp Desktop chat snapshots used for **Write a reply (R)** stay strictly in memory and are cleared as soon as the popup closes.
+- Every surface supports **multiple comma-separated Gemini API keys** and automatically rotates across free-tier Gemini models if one hits a rate limit.`;
+
+        function isProtectedGuideDoc(doc) {
+            return Boolean(doc && (doc.isPinnedGuide || doc.id === WELCOME_GUIDE_DOC_ID));
+        }
+
+        function isActiveDocProtectedGuide() {
+            const doc = documents.find(d => d.id === activeDocId);
+            return isProtectedGuideDoc(doc);
+        }
+
+        function ensureWelcomeGuideDocument() {
+            const existing = documents.filter(d => d && (d.id === WELCOME_GUIDE_DOC_ID || d.isPinnedGuide || d.title === WELCOME_GUIDE_TITLE));
+            const rest = documents.filter(d => d && !(d.id === WELCOME_GUIDE_DOC_ID || d.isPinnedGuide || d.title === WELCOME_GUIDE_TITLE));
+            const guideDoc = {
+                id: WELCOME_GUIDE_DOC_ID,
+                title: WELCOME_GUIDE_TITLE,
+                content: WELCOME_GUIDE_CONTENT,
+                isPinnedGuide: true,
+                readOnly: true,
+                updatedAt: existing.length ? (existing[0].updatedAt || Date.now()) : Date.now()
+            };
+            documents = [guideDoc, ...rest];
+            saveToLocalStorage();
+            return guideDoc;
+        }
+
         function createDocument(title = 'Untitled Document', content = '') {
             const doc = {
                 id: Date.now().toString(),
@@ -4690,7 +4809,8 @@
                 content,
                 updatedAt: Date.now()
             };
-            documents.unshift(doc);
+            const insertIdx = (documents.length > 0 && isProtectedGuideDoc(documents[0])) ? 1 : 0;
+            documents.splice(insertIdx, 0, doc);
             saveToLocalStorage();
             renderDocList();
             setActiveDocument(doc.id);
@@ -4700,8 +4820,11 @@
             activeDocId = id;
             const doc = documents.find(d => d.id === id);
             if (doc) {
+                const locked = isProtectedGuideDoc(doc);
                 activeDocTitle.value = doc.title;
+                activeDocTitle.readOnly = locked;
                 editorTextarea.value = doc.content;
+                editorTextarea.readOnly = locked;
                 docHistory.init(doc.content, 0, 0);
                 updateUndoRedoButtons();
                 renderEditor();
@@ -4715,7 +4838,14 @@
         }
 
         function deleteDocument(id, event) {
-            event.stopPropagation();
+            if (event) event.stopPropagation();
+            const targetDoc = documents.find(d => d.id === id);
+            if (isProtectedGuideDoc(targetDoc)) {
+                if (typeof showUndoToast === 'function') {
+                    showUndoToast('Welcome to ZenWrite guide is pinned and cannot be deleted.');
+                }
+                return;
+            }
             if (documents.length <= 1) {
                 if (typeof showUndoToast === 'function') {
                     showUndoToast('You need to keep at least one document.');
@@ -4862,97 +4992,33 @@
                 aiModel = ZENWRITE_CONFIG.aiModel || aiModel;
             }
 
-            if (documents.length === 0) {
-                // Initialize default documents
-                createDocument("Welcome to ZenWrite", `# ⚡ Welcome to ZenWrite AI
-
-Your all-in-one AI writing assistant across the **Web Editor**, **Chrome Extension**, and **Windows Desktop App** — fast, private, and free with your own Gemini API key.
-
----
-
-### 🔑 Quick Setup (1 Minute — Free Gemini API Key)
-
-1. Open [Google AI Studio API Keys](https://aistudio.google.com/app/apikey) and sign in with your Google account.
-2. Click **Create API key** and copy it.
-3. Paste your key into **Settings** in the Web Editor, Chrome Extension, or Windows App (you can add multiple comma-separated keys for automatic backup failover).
-
----
-
-### 🌐 1. ZenWrite Web Editor (Here!)
-
-Type or paste any rough note, email, message, or AI output into the editor, then transform it in one click:
-
-1. **✨ AI Actions Menu**: Run **Polish & Rephrase**, **Correct Grammar & Spelling**, **Make Shorter / Direct**, **Elaborate / Expand**, **6 Tone shifts** (Professional, Casual, Persuasive, Friendly, Urgent, Sarcastic), **Agent Prompt**, **5-Part Master Prompt**, **Agent Counter-Prompt**, **Explain Concept**, or any **Custom Instruction**.
-2. **Aa Change Case (Instant Offline)**: Switch highlighted text (or the full document) to **lowercase**, **UPPERCASE**, **Title Case**, or **Sentence case** with full **Ctrl+Z Undo** support.
-3. **📋 Copy & Export**: Use the **Copy** menu for rich text, HTML, or plain text, or open **Documents** to export your notes.
-
-*Tip: Highlight a single sentence to transform just that part, or leave nothing selected to transform your entire document.*
-
----
-
-### 🧩 2. Chrome Extension (Browser Apps)
-
-Works inline inside **WhatsApp Web**, **Gmail**, **Outlook Web**, **LinkedIn**, **Slack**, **Telegram**, and any website where you type.
-
-1. Open **Documents** (top-left) and click **Get Extension** to download \`chrome-extension.zip\`.
-2. Unzip \`chrome-extension.zip\` to a folder you will keep (for example, inside \`Documents\`).
-3. In Chrome (or Edge / Brave), go to \`chrome://extensions\` and turn on **Developer mode** (top-right).
-4. Click **Load unpacked** (top-left) and select the unzipped \`chrome-extension\` folder.
-5. Click the **ZenWrite AI** icon in your browser toolbar, paste your Gemini API key, and click **Save Settings**.
-6. Open **WhatsApp Web**, **Gmail**, **Slack**, or any website — click the inline **✨ wand** inside the typing box, or highlight text and **right-click → ZenWrite AI**.
-
----
-
-### 💻 3. Windows Desktop App — ZenWrite Quick Assist (Alt + Q)
-
-Works natively across **Antigravity**, **WhatsApp Desktop**, **Microsoft Teams**, **Outlook**, **Slack**, **Word**, **Notepad**, **VS Code**, and anywhere else you type on Windows.
-
-1. Open **Documents** (top-left) and click **Get Windows App** to download \`ZenWrite-QuickAssist-Windows.zip\`.
-2. Unzip the file and double-click \`ZenWriteQuickAssist.exe\` (it runs quietly in your **Windows System Tray** near the clock).
-3. Right-click the ZenWrite tray icon → **Settings...**, paste your Gemini API key, and click **Save Settings**.
-4. Turn on your preferred options in Settings: **Floating AI Wand** (recommended), **Instant Replace Mode**, or **Start with Windows**.
-
-#### ✨ How to Use It
-- **Floating AI Wand**: Click inside any typing box (including **WhatsApp Desktop**, **Antigravity**, **Teams**, **Outlook**, and **Word**) and click the glowing ZenWrite wand icon tucked at the right edge of the box.
-- **Global Hotkey**: Press **Alt + Q** inside any app (with text selected, typed in the box, or even an empty chat box to draft a reply).
-- **1-Click Auto-Updater**: Right-click the tray icon → **Check for Updates...** whenever a new version is released.
-
-#### ⌨️ Quick Menu Keyboard Shortcuts
-- **R** — **Write a reply** *(reads the active WhatsApp Desktop / Email / Chat thread automatically — including shared screenshots!)*
-- **1** — Improve my message
-- **2** — Fix spelling and grammar
-- **3** — Rephrase
-- **4** — Make it shorter
-- **5** — Make it longer
-- **6** — Make it friendlier
-- **7** — Make it more formal
-- **8** — **Turn into AI prompt** *(converts rough shorthand into clear instructions for coding agents)*
-- **C** — **Change case** *(instant offline **lowercase**, **UPPERCASE**, **Title Case**, **Sentence case**)*
-- **9** — **Translate** *(8 languages: English, Spanish, French, German, Arabic, Hindi, Japanese, Chinese)*
-- **0** — **Quick draft / Custom instruction** *(works even in an empty typing box)*
-- **Arrows / Tab / Home / End** — Navigate rows and chip grids; **Enter** runs/applies; **Esc** or **Backspace** goes back/closes
-
----
-
-### ✅ Privacy & Good to Know
-
-- All documents, settings, and API keys are stored **locally on your device only** — never uploaded to a ZenWrite server.
-- WhatsApp Desktop chat snapshots used for **Write a reply (R)** stay strictly in memory and are cleared as soon as the popup closes.
-- Every surface supports **multiple comma-separated Gemini API keys** and automatically rotates across free-tier Gemini models if one hits a rate limit.`);
+            ensureWelcomeGuideDocument();
+            renderDocList();
+            if (documents.length > 1) {
+                setActiveDocument(documents[1].id);
             } else {
-                renderDocList();
-                setActiveDocument(documents[0].id);
+                setActiveDocument(WELCOME_GUIDE_DOC_ID);
             }
         }
 
         function renderDocList() {
             docList.innerHTML = '';
             documents.forEach(doc => {
+                const isGuide = isProtectedGuideDoc(doc);
                 const item = document.createElement('div');
                 item.className = `doc-item ${doc.id === activeDocId ? 'active' : ''}`;
                 item.onclick = () => setActiveDocument(doc.id);
 
-                item.innerHTML = `
+                if (isGuide) {
+                    item.innerHTML = `
+                    <div class="doc-title-wrapper">
+                        <i class="ti ti-book-2"></i>
+                        <span class="doc-title-text">${doc.title}</span>
+                    </div>
+                    <span class="doc-guide-badge" title="Pinned guide — cannot be deleted"><i class="ti ti-pin"></i> Guide</span>
+                `;
+                } else {
+                    item.innerHTML = `
                     <div class="doc-title-wrapper">
                         <i class="ti ti-file-text"></i>
                         <span class="doc-title-text">${doc.title}</span>
@@ -4963,9 +5029,9 @@ Works natively across **Antigravity**, **WhatsApp Desktop**, **Microsoft Teams**
                         </button>
                     </div>
                 `;
-
-                // Add delete action listener
-                item.querySelector('.delete-btn').onclick = (e) => deleteDocument(doc.id, e);
+                    // Add delete action listener
+                    item.querySelector('.delete-btn').onclick = (e) => deleteDocument(doc.id, e);
+                }
 
                 docList.appendChild(item);
             });
@@ -6607,6 +6673,10 @@ Do not wrap the JSON output in markdown formatting (do not include \`\`\`json or
 
         // --- Markdown Toolbar Formatting (Desktop & Mobile) ---
         function applyMarkdownFormat(type) {
+            if (isActiveDocProtectedGuide()) {
+                if (typeof showUndoToast === 'function') showUndoToast('Guide is protected — click + New to start writing.');
+                return;
+            }
             historyRecordState(true);
             const start = editorTextarea.selectionStart;
             const end = editorTextarea.selectionEnd;
@@ -6935,6 +7005,10 @@ Do not wrap the JSON output in markdown formatting (do not include \`\`\`json or
 
         function applyCaseTransform(mode) {
             if (!editorTextarea) return;
+            if (isActiveDocProtectedGuide()) {
+                if (typeof showUndoToast === 'function') showUndoToast('Guide is protected — click + New to start writing.');
+                return;
+            }
             const val = editorTextarea.value;
             if (!val) {
                 if (typeof showUndoToast === 'function') showUndoToast('Type or select some text first.');
@@ -7184,6 +7258,10 @@ Do not wrap the JSON output in markdown formatting (do not include \`\`\`json or
         const mobileClearCanvasBtn = document.getElementById('mobileClearCanvasBtn');
         if (mobileClearCanvasBtn) {
             mobileClearCanvasBtn.onclick = () => {
+                if (isActiveDocProtectedGuide()) {
+                    if (typeof showUndoToast === 'function') showUndoToast('Guide is protected — click + New to start writing.');
+                    return;
+                }
                 const val = editorTextarea.value;
                 if (!val) return;
                 const prev = { content: val, start: 0, end: val.length };
@@ -7205,6 +7283,10 @@ Do not wrap the JSON output in markdown formatting (do not include \`\`\`json or
             sheetClearDocBtn.onclick = () => {
                 if (mobileActionsSheet) mobileActionsSheet.classList.remove('active');
                 updateBackdropState();
+                if (isActiveDocProtectedGuide()) {
+                    if (typeof showUndoToast === 'function') showUndoToast('Guide is protected — click + New to start writing.');
+                    return;
+                }
                 const val = editorTextarea.value;
                 if (!val) return;
                 const prev = { content: val, start: 0, end: val.length };
@@ -7441,6 +7523,16 @@ Do not wrap the JSON output in markdown formatting (do not include \`\`\`json or
 
         // Typewriter click listener & Autocomplete handler
         editorTextarea.onkeydown = async (e) => {
+            if (isActiveDocProtectedGuide()) {
+                const isModCheck = e.ctrlKey || e.metaKey;
+                const isEditKey = (!isModCheck && (e.key.length === 1 || e.key === 'Backspace' || e.key === 'Delete' || e.key === 'Enter')) ||
+                                  (isModCheck && ['x', 'v', 'z', 'y', 'b', 'i'].includes((e.key || '').toLowerCase()));
+                if (isEditKey) {
+                    e.preventDefault();
+                    if (typeof showUndoToast === 'function') showUndoToast('Guide is protected — click + New to start writing.');
+                    return;
+                }
+            }
             // Enterprise Undo / Redo Shortcuts (Ctrl/Cmd + Z, Ctrl/Cmd + Y, Ctrl/Cmd + Shift + Z)
             const isMod = e.ctrlKey || e.metaKey;
             if (isMod && !e.altKey) {
@@ -7919,6 +8011,13 @@ Do not wrap the JSON output in markdown formatting (do not include \`\`\`json or
                 editorAiBtn.setAttribute('aria-expanded', 'false');
             }
 
+            if (isActiveDocProtectedGuide() && action !== 'explain' && action !== 'counter-prompt') {
+                if (typeof showUndoToast === 'function') {
+                    showUndoToast('Guide is protected — click + New to write and edit your own text.');
+                }
+                return;
+            }
+
             const targetText = selectedText || editorTextarea.value.trim();
             if (!targetText) {
                 if (typeof showUndoToast === 'function') {
@@ -8257,7 +8356,7 @@ Do not wrap the JSON output in markdown formatting (do not include \`\`\`json or
         // Register Service Worker with instant update check
         if ('serviceWorker' in navigator) {
             window.addEventListener('load', () => {
-                navigator.serviceWorker.register('./sw.js?v=2.8.17', { updateViaCache: 'none' })
+                navigator.serviceWorker.register('./sw.js?v=2.8.18', { updateViaCache: 'none' })
                     .then((reg) => {
                         console.log('[ZenWrite PWA] Service Worker registered with scope:', reg.scope);
                         reg.update(); // Check for fresh worker immediately
@@ -8869,7 +8968,12 @@ Do not wrap the JSON output in markdown formatting (do not include \`\`\`json or
 
         // Smart Paste Listener for AI Agent Output Detection (Debounced & Non-Blocking)
         let pasteClassifyTimer = null;
-        editorTextarea.addEventListener('paste', () => {
+        editorTextarea.addEventListener('paste', (e) => {
+            if (isActiveDocProtectedGuide()) {
+                e.preventDefault();
+                if (typeof showUndoToast === 'function') showUndoToast('Guide is protected — click + New to start writing.');
+                return;
+            }
             if (pasteClassifyTimer) clearTimeout(pasteClassifyTimer);
             pasteClassifyTimer = setTimeout(() => {
                 const val = editorTextarea.value;
