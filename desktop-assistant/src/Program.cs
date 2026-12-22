@@ -28,8 +28,8 @@ using System.Windows.Shapes;
 using Microsoft.Win32;
 using WinForms = System.Windows.Forms;
 
-[assembly: System.Reflection.AssemblyVersion("2.8.6.0")]
-[assembly: System.Reflection.AssemblyFileVersion("2.8.6.0")]
+[assembly: System.Reflection.AssemblyVersion("2.8.7.0")]
+[assembly: System.Reflection.AssemblyFileVersion("2.8.7.0")]
 [assembly: System.Reflection.AssemblyProduct("ZenWrite Quick Assist")]
 
 namespace ZenWriteQuickAssist
@@ -45,6 +45,7 @@ namespace ZenWriteQuickAssist
         public const uint MOD_SHIFT = 0x0004;
         public const uint MOD_NOREPEAT = 0x4000;
 
+        public const ushort VK_LBUTTON = 0x01;
         public const ushort VK_CONTROL = 0x11;
         public const ushort VK_LCONTROL = 0xA2;
         public const ushort VK_RCONTROL = 0xA3;
@@ -127,8 +128,14 @@ namespace ZenWriteQuickAssist
             public ushort wParamH;
         }
 
+        public const int SW_SHOWNOACTIVATE = 4;
         public const int SW_SHOW = 5;
         public const int ASFW_ANY = -1;
+        public const int GWL_EXSTYLE = -20;
+        public const int WS_EX_TOOLWINDOW = 0x00000080;
+        public const int WS_EX_NOACTIVATE = 0x08000000;
+        public const int WM_MOUSEACTIVATE = 0x0021;
+        public const int MA_NOACTIVATE = 3;
         public const int WM_KEYDOWN = 0x0100;
         public const int WM_KEYUP = 0x0101;
         public const int WM_SYSKEYDOWN = 0x0104;
@@ -136,6 +143,18 @@ namespace ZenWriteQuickAssist
         public const int WM_SYSCOMMAND = 0x0112;
         public const int WM_ENTERMENULOOP = 0x0211;
         public const int SC_KEYMENU = 0xF100;
+
+        [DllImport("user32.dll")]
+        public static extern bool IsIconic(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        public static extern bool IsWindowVisible(IntPtr hWnd);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        public static extern int GetWindowLong(IntPtr hWnd, int nIndex);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        public static extern int SetWindowLong(IntPtr hWnd, int nIndex, int dwNewLong);
 
         [DllImport("user32.dll", SetLastError = true)]
         public static extern bool RegisterHotKey(IntPtr hWnd, int id, uint fsModifiers, uint vk);
@@ -429,6 +448,7 @@ namespace ZenWriteQuickAssist
         public string HotkeyPreset { get; set; }
         public bool InstantReplace { get; set; }
         public bool StartWithWindows { get; set; }
+        public bool ShowFloatingWand { get; set; }
 
         public AppSettings()
         {
@@ -437,6 +457,7 @@ namespace ZenWriteQuickAssist
             HotkeyPreset = "Alt+Q";
             InstantReplace = false;
             StartWithWindows = false;
+            ShowFloatingWand = true;
         }
     }
 
@@ -1927,7 +1948,7 @@ namespace ZenWriteQuickAssist
 
     internal static class UpdateEngine
     {
-        public const string CurrentVersion = "2.8.6";
+        public const string CurrentVersion = "2.8.7";
         public const string ManifestUrl = "https://raw.githubusercontent.com/khalifa-branding/ZenWrite/main/desktop-assistant/version.json";
         private static readonly HttpClient UpdateHttp = new HttpClient { Timeout = TimeSpan.FromSeconds(12) };
 
@@ -4252,6 +4273,734 @@ namespace ZenWriteQuickAssist
     }
 
     // =========================================================================
+    // 5B. FLOATING WAND OVERLAY & UIA FOCUS TRACKER (All Desktop Apps)
+    // =========================================================================
+    internal static class FloatingWandPositioner
+    {
+        private static readonly HashSet<string> BrowserProcesses = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "chrome", "msedge", "brave", "firefox", "opera", "vivaldi", "arc", "waterfox", "zen", "comet", "iexplore"
+        };
+
+        private static readonly HashSet<string> SystemShellProcesses = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "zenwritequickassist", "explorer", "lockapp", "logonui", "searchhost", "searchapp",
+            "startmenuexperiencehost", "shellexperiencehost", "taskmgr", "snippingtool",
+            "screenclippinghost", "textinputhost", "dwm", "consent", "credentialuibroker"
+        };
+
+        public static bool IsSupportedDesktopProcess(string procName, string windowTitle)
+        {
+            string p = (procName ?? "").Trim();
+            if (p.Length == 0) return false;
+            if (p.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+            {
+                p = p.Substring(0, p.Length - 4);
+            }
+            if (SystemShellProcesses.Contains(p)) return false;
+            if (BrowserProcesses.Contains(p)) return false;
+
+            // UWP / MSIX apps (e.g. Microsoft Store WhatsApp) may surface under ApplicationFrameHost
+            if (string.Equals(p, "applicationframehost", StringComparison.OrdinalIgnoreCase))
+            {
+                string t = (windowTitle ?? "").ToLowerInvariant();
+                return t.Contains("whatsapp") || t.Contains("teams") || t.Contains("outlook") ||
+                       t.Contains("mail") || t.Contains("telegram") || t.Contains("slack") ||
+                       t.Contains("discord") || t.Contains("onenote") || t.Contains("word") ||
+                       t.Contains("notepad") || t.Contains("sticky notes");
+            }
+            return true;
+        }
+
+        public static bool IsEditableTypingField(
+            UIA.ControlType controlType,
+            string name,
+            string automationId,
+            string className,
+            bool isPassword,
+            bool isEnabled,
+            bool isOffscreen,
+            bool isReadOnly,
+            bool supportsValueOrText,
+            string channel,
+            Rect fieldRect,
+            Rect winRect)
+        {
+            if (isPassword || !isEnabled || isOffscreen || isReadOnly) return false;
+            if (controlType == null) return false;
+
+            bool isEdit = (controlType == UIA.ControlType.Edit);
+            bool isEditableDoc = (controlType == UIA.ControlType.Document && supportsValueOrText);
+            if (!isEdit && !isEditableDoc) return false;
+
+            string combined = ((name ?? "") + " " + (automationId ?? "") + " " + (className ?? "")).ToLowerInvariant();
+
+            // Never show on sensitive credential inputs
+            if (combined.Contains("password") || combined.Contains("passcode") ||
+                combined.Contains("pin code") || combined.Contains("one-time") ||
+                combined.Contains("otp") || combined.Contains("api key") || combined.Contains("secret"))
+            {
+                return false;
+            }
+
+            // Always exclude search/filter/address/rename boxes (even "Search or start a new chat" / "Search messages")
+            if (combined.Contains("search") || combined.Contains("filter") ||
+                combined.Contains("find ") || combined.Contains("address") ||
+                combined.Contains("url") || combined.Contains("quick open") ||
+                combined.Contains("command palette") || combined.Contains("go to file") ||
+                combined.Contains("file name") || combined.Contains("rename"))
+            {
+                return false;
+            }
+
+            bool explicitlyCompose = combined.Contains("message") || combined.Contains("reply") ||
+                                     combined.Contains("chat") || combined.Contains("prompt") ||
+                                     combined.Contains("compose") || combined.Contains("ask") ||
+                                     combined.Contains("write") || combined.Contains("comment");
+
+            // In Antigravity / VS Code / Cursor, avoid floating over large Monaco source-code editors
+            if (channel == "antigravity" && !explicitlyCompose)
+            {
+                bool looksLikeCodeEditor = combined.Contains("monaco") ||
+                    combined.Contains("editor content") ||
+                    combined.Contains("terminal") ||
+                    Regex.IsMatch(combined, @"\.(cs|js|ts|tsx|jsx|py|html|css|json|md|ps1|go|rs|java|cpp|h)\b");
+                if (looksLikeCodeEditor) return false;
+
+                if (!winRect.IsEmpty && !fieldRect.IsEmpty &&
+                    fieldRect.Height > (winRect.Height * 0.52) &&
+                    fieldRect.Width > (winRect.Width * 0.45))
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        // Option 1: Right side inside the active typing box, immediately next to Mic / Send
+        public static bool ComputeButtonRectPx(Rect fieldRect, Rect winRect, string channel, double dpiScale, out Rect btnRectPx)
+        {
+            btnRectPx = Rect.Empty;
+            if (fieldRect.IsEmpty || winRect.IsEmpty) return false;
+            if (double.IsNaN(fieldRect.Left) || double.IsNaN(fieldRect.Top) ||
+                double.IsInfinity(fieldRect.Width) || double.IsInfinity(fieldRect.Height))
+            {
+                return false;
+            }
+
+            double scale = (dpiScale >= 0.75 && dpiScale <= 4.0) ? dpiScale : 1.0;
+
+            double visLeft = Math.Max(fieldRect.Left, winRect.Left + Math.Round(4.0 * scale));
+            double visTop = Math.Max(fieldRect.Top, winRect.Top + Math.Round(4.0 * scale));
+            double visRight = Math.Min(fieldRect.Right, winRect.Right - Math.Round(4.0 * scale));
+            double visBottom = Math.Min(fieldRect.Bottom, winRect.Bottom - Math.Round(4.0 * scale));
+
+            double visWidth = visRight - visLeft;
+            double visHeight = visBottom - visTop;
+
+            double minW = Math.Round(130.0 * scale);
+            double minH = Math.Round(22.0 * scale);
+            if (visWidth < minW || visHeight < minH) return false;
+
+            double btnPx = Math.Round(28.0 * scale);
+            double rightInset = Math.Round(8.0 * scale);
+
+            // If a WhatsApp / chat compose box spans all the way to the window's right edge,
+            // reserve clearance so the wand sits cleanly to the LEFT of the Mic / Send button.
+            bool isMessagingBar = (channel == "whatsapp" || channel == "chat");
+            if (isMessagingBar && (winRect.Right - visRight) < Math.Round(44.0 * scale))
+            {
+                rightInset = Math.Round(46.0 * scale);
+            }
+            else if (visHeight > Math.Round(120.0 * scale))
+            {
+                // Clear vertical scrollbars on tall multi-line boxes (Outlook body, Word, Notepad, expanded prompt)
+                rightInset = Math.Round(22.0 * scale);
+            }
+
+            double left = visRight - btnPx - rightInset;
+            if (left < visLeft + Math.Round(36.0 * scale))
+            {
+                left = visRight - btnPx - Math.Round(6.0 * scale);
+                if (left < visLeft + Math.Round(20.0 * scale)) return false;
+            }
+
+            double top;
+            if (visHeight <= Math.Round(62.0 * scale))
+            {
+                // Single-line / compact chat bar: center vertically inside the compose pill
+                top = visTop + ((visHeight - btnPx) / 2.0);
+            }
+            else
+            {
+                // Multi-line compose box: tuck cleanly in the bottom-right corner next to Send / Mic
+                top = visBottom - btnPx - Math.Round(8.0 * scale);
+            }
+
+            double minTop = winRect.Top + Math.Round(4.0 * scale);
+            double maxTop = winRect.Bottom - btnPx - Math.Round(4.0 * scale);
+            if (maxTop < minTop) return false;
+            if (top < minTop) top = minTop;
+            if (top > maxTop) top = maxTop;
+
+            btnRectPx = new Rect(Math.Round(left), Math.Round(top), btnPx, btnPx);
+            return true;
+        }
+    }
+
+    internal class FloatingWandWindow : Window
+    {
+        private const double CanvasSize = 36.0;
+        private const double BadgeSize = 28.0;
+        private readonly Action<IntPtr, Native.POINT> _onWandClick;
+        private readonly Border _badge;
+        private readonly System.Windows.Shapes.Path _sparklePath;
+        private IntPtr _targetHwnd = IntPtr.Zero;
+        private string _accentHex = "#00A884";
+        private bool _isHovered;
+        private bool _pressed;
+        private Rect _lastRectPx = Rect.Empty;
+
+        public bool IsHovered { get { return _isHovered; } }
+
+        public FloatingWandWindow(Action<IntPtr, Native.POINT> onWandClick)
+        {
+            _onWandClick = onWandClick;
+            Width = CanvasSize;
+            Height = CanvasSize;
+            WindowStyle = WindowStyle.None;
+            AllowsTransparency = true;
+            Background = System.Windows.Media.Brushes.Transparent;
+            ResizeMode = ResizeMode.NoResize;
+            ShowInTaskbar = false;
+            ShowActivated = false;
+            Topmost = true;
+            Focusable = false;
+            Cursor = System.Windows.Input.Cursors.Hand;
+
+            Grid root = new Grid
+            {
+                Width = CanvasSize,
+                Height = CanvasSize,
+                Background = System.Windows.Media.Brushes.Transparent
+            };
+
+            // Crisp vector magic wand + 3 sparkles matching ZenWrite's brand icon
+            Canvas iconCanvas = new Canvas { Width = 16, Height = 16 };
+            System.Windows.Shapes.Path wandShaft = new System.Windows.Shapes.Path
+            {
+                Data = Geometry.Parse("M 3.2,12.8 L 11.2,4.8"),
+                Stroke = System.Windows.Media.Brushes.White,
+                StrokeThickness = 1.9,
+                StrokeStartLineCap = PenLineCap.Round,
+                StrokeEndLineCap = PenLineCap.Round
+            };
+            _sparklePath = new System.Windows.Shapes.Path
+            {
+                Data = Geometry.Parse("M 5.6,2.3 L 6.2,3.8 L 7.7,4.4 L 6.2,5.0 L 5.6,6.5 L 5.0,5.0 L 3.5,4.4 L 5.0,3.8 Z M 12.6,7.9 L 13.0,9.0 L 14.1,9.4 L 13.0,9.8 L 12.6,10.9 L 12.2,9.8 L 11.1,9.4 L 12.2,9.0 Z M 11.9,2.1 L 12.2,2.9 L 13.0,3.2 L 12.2,3.5 L 11.9,4.3 L 11.6,3.5 L 10.8,3.2 L 11.6,2.9 Z"),
+                Fill = QuickMenuWindow.BrushFromHex("#34D399")
+            };
+            iconCanvas.Children.Add(wandShaft);
+            iconCanvas.Children.Add(_sparklePath);
+
+            _badge = new Border
+            {
+                Width = BadgeSize,
+                Height = BadgeSize,
+                CornerRadius = new CornerRadius(BadgeSize / 2.0),
+                Background = QuickMenuWindow.BrushFromHex("#EB1E2226"),
+                BorderBrush = QuickMenuWindow.BrushFromHex("#00A884"),
+                BorderThickness = new Thickness(1.2),
+                Opacity = 0.88,
+                HorizontalAlignment = System.Windows.HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                ToolTip = "ZenWrite AI",
+                Child = iconCanvas,
+                Effect = new DropShadowEffect
+                {
+                    Color = Colors.Black,
+                    BlurRadius = 8,
+                    ShadowDepth = 1.5,
+                    Opacity = 0.45
+                }
+            };
+
+            root.Children.Add(_badge);
+            Content = root;
+
+            SourceInitialized += OnSourceInitialized;
+            MouseEnter += (s, e) => { _isHovered = true; ApplyVisualState(); };
+            MouseLeave += (s, e) => { _isHovered = false; _pressed = false; ApplyVisualState(); };
+            MouseLeftButtonDown += (s, e) =>
+            {
+                _pressed = true;
+                ApplyVisualState();
+                e.Handled = true;
+            };
+            MouseLeftButtonUp += (s, e) =>
+            {
+                bool wasPressed = _pressed;
+                _pressed = false;
+                ApplyVisualState();
+                e.Handled = true;
+                if (wasPressed && _onWandClick != null && _targetHwnd != IntPtr.Zero)
+                {
+                    IntPtr target = _targetHwnd;
+                    Native.POINT anchor = GetAnchorPointPx();
+                    HideWand();
+                    _onWandClick(target, anchor);
+                }
+            };
+        }
+
+        private void OnSourceInitialized(object sender, EventArgs e)
+        {
+            IntPtr hwnd = new WindowInteropHelper(this).Handle;
+            if (hwnd == IntPtr.Zero) return;
+            int exStyle = Native.GetWindowLong(hwnd, Native.GWL_EXSTYLE);
+            Native.SetWindowLong(hwnd, Native.GWL_EXSTYLE, exStyle | Native.WS_EX_TOOLWINDOW | Native.WS_EX_NOACTIVATE);
+            HwndSource src = HwndSource.FromHwnd(hwnd);
+            if (src != null) src.AddHook(WndProc);
+        }
+
+        private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+        {
+            if (msg == Native.WM_MOUSEACTIVATE)
+            {
+                handled = true;
+                return new IntPtr(Native.MA_NOACTIVATE);
+            }
+            return IntPtr.Zero;
+        }
+
+        private void ApplyVisualState()
+        {
+            SolidColorBrush accent = QuickMenuWindow.BrushFromHex(_accentHex);
+            _badge.BorderBrush = accent;
+            _sparklePath.Fill = accent;
+            if (_pressed)
+            {
+                _badge.Opacity = 1.0;
+                _badge.Background = QuickMenuWindow.BrushFromHex("#2E353D");
+                _badge.BorderThickness = new Thickness(1.6);
+            }
+            else if (_isHovered)
+            {
+                _badge.Opacity = 1.0;
+                _badge.Background = QuickMenuWindow.BrushFromHex("#F5272C32");
+                _badge.BorderThickness = new Thickness(1.5);
+            }
+            else
+            {
+                _badge.Opacity = 0.88;
+                _badge.Background = QuickMenuWindow.BrushFromHex("#EB1E2226");
+                _badge.BorderThickness = new Thickness(1.2);
+            }
+        }
+
+        private Native.POINT GetAnchorPointPx()
+        {
+            if (!_lastRectPx.IsEmpty)
+            {
+                return new Native.POINT
+                {
+                    X = (int)Math.Round(_lastRectPx.Left + (_lastRectPx.Width / 2.0)),
+                    Y = (int)Math.Round(_lastRectPx.Top - 6.0)
+                };
+            }
+            Native.POINT pt;
+            Native.GetCursorPos(out pt);
+            return pt;
+        }
+
+        public void ShowAtRectPx(IntPtr targetHwnd, Rect btnRectPx, string accentHex, string appName, string hotkeyPreset)
+        {
+            _targetHwnd = targetHwnd;
+            _lastRectPx = btnRectPx;
+            string nextAccent = string.IsNullOrWhiteSpace(accentHex) ? "#00A884" : accentHex;
+            if (!string.Equals(_accentHex, nextAccent, StringComparison.OrdinalIgnoreCase))
+            {
+                _accentHex = nextAccent;
+                ApplyVisualState();
+            }
+            _badge.ToolTip = "ZenWrite AI (" + (string.IsNullOrWhiteSpace(appName) ? "Desktop" : appName) + " \u00B7 " + (hotkeyPreset ?? "Alt+Q") + ")";
+
+            double scaleX = 1.0;
+            double scaleY = 1.0;
+            PresentationSource src = PresentationSource.FromVisual(this);
+            if (src != null && src.CompositionTarget != null)
+            {
+                scaleX = src.CompositionTarget.TransformFromDevice.M11;
+                scaleY = src.CompositionTarget.TransformFromDevice.M22;
+            }
+            else
+            {
+                try
+                {
+                    using (Graphics g = Graphics.FromHwnd(IntPtr.Zero))
+                    {
+                        if (g.DpiX > 0) scaleX = 96.0 / g.DpiX;
+                        if (g.DpiY > 0) scaleY = 96.0 / g.DpiY;
+                    }
+                }
+                catch { }
+            }
+
+            double padDip = (CanvasSize - BadgeSize) / 2.0;
+            double targetLeft = Math.Round((btnRectPx.Left * scaleX) - padDip);
+            double targetTop = Math.Round((btnRectPx.Top * scaleY) - padDip);
+
+            if (double.IsNaN(Left) || Math.Abs(Left - targetLeft) >= 1.0) Left = targetLeft;
+            if (double.IsNaN(Top) || Math.Abs(Top - targetTop) >= 1.0) Top = targetTop;
+
+            if (!IsVisible)
+            {
+                Show();
+                // Re-align if WPF PresentationSource reports a different DPI transform after handle creation
+                PresentationSource afterSrc = PresentationSource.FromVisual(this);
+                if (afterSrc != null && afterSrc.CompositionTarget != null)
+                {
+                    double sx = afterSrc.CompositionTarget.TransformFromDevice.M11;
+                    double sy = afterSrc.CompositionTarget.TransformFromDevice.M22;
+                    double adjLeft = Math.Round((btnRectPx.Left * sx) - padDip);
+                    double adjTop = Math.Round((btnRectPx.Top * sy) - padDip);
+                    if (Math.Abs(Left - adjLeft) >= 1.0) Left = adjLeft;
+                    if (Math.Abs(Top - adjTop) >= 1.0) Top = adjTop;
+                }
+            }
+        }
+
+        public void HideWand()
+        {
+            _isHovered = false;
+            _pressed = false;
+            if (IsVisible)
+            {
+                Hide();
+            }
+        }
+    }
+
+    internal class FloatingWandTracker : IDisposable
+    {
+        private readonly QuickAssistHost _host;
+        private readonly System.Windows.Application _app;
+        private readonly FloatingWandWindow _wandWindow;
+        private readonly Thread _workerThread;
+        private readonly ManualResetEventSlim _stopEvent = new ManualResetEventSlim(false);
+        private readonly Dictionary<IntPtr, DateTime> _webViewWakeTimes = new Dictionary<IntPtr, DateTime>();
+        private volatile bool _disposed;
+        private IntPtr _lastShownHwnd = IntPtr.Zero;
+        private Rect _lastShownRectPx = Rect.Empty;
+        private string _lastShownAccent = "";
+        private int _consecutiveMisses;
+
+        public FloatingWandTracker(QuickAssistHost host, System.Windows.Application app, FloatingWandWindow wandWindow)
+        {
+            _host = host;
+            _app = app;
+            _wandWindow = wandWindow;
+            _workerThread = new Thread(RunLoop);
+            _workerThread.IsBackground = true;
+            _workerThread.SetApartmentState(ApartmentState.MTA);
+            _workerThread.Start();
+        }
+
+        private void RunLoop()
+        {
+            while (!_disposed && !_stopEvent.IsSet)
+            {
+                int sleepMs = 220;
+                try
+                {
+                    sleepMs = PollOnce();
+                }
+                catch { }
+                _stopEvent.Wait(sleepMs);
+            }
+        }
+
+        private int PollOnce()
+        {
+            if (!_host.IsFloatingWandAllowed())
+            {
+                DispatchHide();
+                return 320;
+            }
+
+            // Hide during mouse drags (window moving/resizing) unless user is pressing the wand itself
+            if (Native.IsKeyDown(Native.VK_LBUTTON) && !_wandWindow.IsHovered)
+            {
+                DispatchHide();
+                return 160;
+            }
+
+            IntPtr fgHwnd = Native.GetForegroundWindow();
+            if (fgHwnd == IntPtr.Zero || Native.IsIconic(fgHwnd) || !Native.IsWindowVisible(fgHwnd))
+            {
+                DispatchHide();
+                return 300;
+            }
+
+            string procName = Native.GetProcessName(fgHwnd);
+            string title = Native.GetWindowTitle(fgHwnd);
+            if (!FloatingWandPositioner.IsSupportedDesktopProcess(procName, title))
+            {
+                DispatchHide();
+                return 300;
+            }
+
+            Native.RECT winRc;
+            if (!Native.GetAccurateWindowRect(fgHwnd, out winRc))
+            {
+                DispatchHide();
+                return 240;
+            }
+            Rect winRect = new Rect(winRc.Left, winRc.Top, Math.Max(0, winRc.Right - winRc.Left), Math.Max(0, winRc.Bottom - winRc.Top));
+            if (winRect.Width < 200 || winRect.Height < 100)
+            {
+                DispatchHide();
+                return 260;
+            }
+
+            TargetAppContext ctx = GeminiEngine.ClassifyWindow(fgHwnd, procName, title);
+
+            // Gently wake WebView2 UIA tree (WhatsApp Desktop, Teams, New Outlook) once every few seconds if needed
+            if (ctx.Channel == "whatsapp" || ctx.Channel == "chat" || ctx.Channel == "email")
+            {
+                WakeWebViewIfNeeded(fgHwnd);
+            }
+
+            UIA.AutomationElement focused = null;
+            try
+            {
+                focused = UIA.AutomationElement.FocusedElement;
+            }
+            catch { }
+
+            Rect btnRectPx = Rect.Empty;
+            bool found = false;
+
+            if (focused != null)
+            {
+                uint fgPid = 0;
+                Native.GetWindowThreadProcessId(fgHwnd, out fgPid);
+
+                // Walk focused element + up to 3 parent hops so Chromium/Electron/WebView2
+                // contenteditable child nodes (WhatsApp Desktop, Antigravity, Teams) resolve cleanly.
+                UIA.AutomationElement candidate = focused;
+                for (int hop = 0; hop < 4 && candidate != null && !found; hop++)
+                {
+                    try
+                    {
+                        Rect fieldRect = candidate.Current.BoundingRectangle;
+                        if (!fieldRect.IsEmpty && fieldRect.Width >= 100 && fieldRect.Height >= 18)
+                        {
+                            int candPid = candidate.Current.ProcessId;
+                            bool insideWin = fieldRect.Right > winRect.Left && fieldRect.Left < winRect.Right &&
+                                             fieldRect.Bottom > winRect.Top && fieldRect.Top < winRect.Bottom;
+
+                            if (candPid == (int)fgPid || insideWin)
+                            {
+                                UIA.ControlType ct = candidate.Current.ControlType;
+                                string elName = "";
+                                string elAutoId = "";
+                                string elClass = "";
+                                string elLocalized = "";
+                                bool isPwd = false;
+                                bool isEn = true;
+                                bool isOff = false;
+                                try { elName = candidate.Current.Name ?? ""; } catch { }
+                                try { elAutoId = candidate.Current.AutomationId ?? ""; } catch { }
+                                try { elClass = candidate.Current.ClassName ?? ""; } catch { }
+                                try { elLocalized = (candidate.Current.LocalizedControlType ?? "").ToLowerInvariant(); } catch { }
+                                try { isPwd = candidate.Current.IsPassword; } catch { }
+                                try { isEn = candidate.Current.IsEnabled; } catch { }
+                                try { isOff = candidate.Current.IsOffscreen; } catch { }
+
+                                bool isReadOnly = false;
+                                bool supportsValueOrText = (ct == UIA.ControlType.Edit) ||
+                                    elLocalized.Contains("edit") || elLocalized.Contains("text box") || elLocalized.Contains("textbox");
+                                object patObj;
+                                if (candidate.TryGetCurrentPattern(UIA.ValuePattern.Pattern, out patObj))
+                                {
+                                    supportsValueOrText = true;
+                                    UIA.ValuePattern vp = patObj as UIA.ValuePattern;
+                                    if (vp != null)
+                                    {
+                                        try { isReadOnly = vp.Current.IsReadOnly; } catch { }
+                                    }
+                                }
+                                if (!supportsValueOrText && candidate.TryGetCurrentPattern(UIA.TextPattern.Pattern, out patObj))
+                                {
+                                    supportsValueOrText = true;
+                                }
+
+                                // Promote localized textbox/edit containers (e.g. WebView2/Electron ARIA textbox) to Edit semantics
+                                UIA.ControlType effectiveCt = ct;
+                                if (ct != UIA.ControlType.Edit && ct != UIA.ControlType.Document &&
+                                    (elLocalized.Contains("edit") || elLocalized.Contains("text box") || elLocalized.Contains("textbox")))
+                                {
+                                    effectiveCt = UIA.ControlType.Edit;
+                                }
+
+                                if (FloatingWandPositioner.IsEditableTypingField(
+                                    effectiveCt, elName, elAutoId, elClass, isPwd, isEn, isOff, isReadOnly,
+                                    supportsValueOrText, ctx.Channel, fieldRect, winRect))
+                                {
+                                    double dpiScale = GetDpiScaleForPoint(fieldRect.Right, fieldRect.Top);
+                                    found = FloatingWandPositioner.ComputeButtonRectPx(fieldRect, winRect, ctx.Channel, dpiScale, out btnRectPx);
+                                }
+                            }
+                        }
+                    }
+                    catch { }
+
+                    if (!found)
+                    {
+                        try { candidate = UIA.TreeWalker.ControlViewWalker.GetParent(candidate); }
+                        catch { candidate = null; }
+                    }
+                }
+            }
+
+            if (found)
+            {
+                _consecutiveMisses = 0;
+                DispatchShow(fgHwnd, btnRectPx, ctx.AccentHex, ctx.AppName);
+                return 150;
+            }
+
+            if (_wandWindow.IsHovered)
+            {
+                return 150;
+            }
+
+            _consecutiveMisses++;
+            if (_consecutiveMisses >= 2)
+            {
+                DispatchHide();
+            }
+            return 190;
+        }
+
+        private void WakeWebViewIfNeeded(IntPtr fgHwnd)
+        {
+            DateTime now = DateTime.UtcNow;
+            DateTime lastWake;
+            if (_webViewWakeTimes.TryGetValue(fgHwnd, out lastWake) && (now - lastWake).TotalSeconds < 4.0)
+            {
+                return;
+            }
+            _webViewWakeTimes[fgHwnd] = now;
+            if (_webViewWakeTimes.Count > 24)
+            {
+                _webViewWakeTimes.Clear();
+                _webViewWakeTimes[fgHwnd] = now;
+            }
+            try
+            {
+                List<IntPtr> children = Native.FindWebViewChildHwnds(fgHwnd);
+                int limit = Math.Min(children.Count, 2);
+                for (int i = 0; i < limit; i++)
+                {
+                    IntPtr unused;
+                    Native.SendMessageTimeout(children[i], Native.WM_GETOBJECT, IntPtr.Zero, (IntPtr)Native.OBJID_CLIENT, Native.SMTO_ABORTIFHUNG, 60, out unused);
+                }
+            }
+            catch { }
+        }
+
+        private static double GetDpiScaleForPoint(double xPx, double yPx)
+        {
+            try
+            {
+                using (Graphics g = Graphics.FromHwnd(IntPtr.Zero))
+                {
+                    if (g.DpiX > 0) return g.DpiX / 96.0;
+                }
+            }
+            catch { }
+            return 1.0;
+        }
+
+        private void DispatchShow(IntPtr targetHwnd, Rect btnRectPx, string accentHex, string appName)
+        {
+            bool changed = (targetHwnd != _lastShownHwnd) ||
+                           !string.Equals(_lastShownAccent, accentHex ?? "", StringComparison.OrdinalIgnoreCase) ||
+                           _lastShownRectPx.IsEmpty ||
+                           Math.Abs(_lastShownRectPx.Left - btnRectPx.Left) >= 2.0 ||
+                           Math.Abs(_lastShownRectPx.Top - btnRectPx.Top) >= 2.0;
+
+            if (!changed && _wandWindow.IsVisible) return;
+
+            _lastShownHwnd = targetHwnd;
+            _lastShownRectPx = btnRectPx;
+            _lastShownAccent = accentHex ?? "#00A884";
+            string hotkey = _host.CurrentSettings != null ? _host.CurrentSettings.HotkeyPreset : "Alt+Q";
+
+            try
+            {
+                _app.Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    if (_disposed || !_host.IsFloatingWandAllowed())
+                    {
+                        _wandWindow.HideWand();
+                        return;
+                    }
+                    _wandWindow.ShowAtRectPx(targetHwnd, btnRectPx, accentHex, appName, hotkey);
+                }));
+            }
+            catch { }
+        }
+
+        private void DispatchHide()
+        {
+            if (_lastShownHwnd == IntPtr.Zero && _lastShownRectPx.IsEmpty) return;
+            _lastShownHwnd = IntPtr.Zero;
+            _lastShownRectPx = Rect.Empty;
+            _lastShownAccent = "";
+            try
+            {
+                _app.Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    if (_wandWindow != null) _wandWindow.HideWand();
+                }));
+            }
+            catch { }
+        }
+
+        public void ForceHideNow()
+        {
+            _lastShownHwnd = IntPtr.Zero;
+            _lastShownRectPx = Rect.Empty;
+            _lastShownAccent = "";
+            if (_wandWindow != null) _wandWindow.HideWand();
+        }
+
+        public void Dispose()
+        {
+            _disposed = true;
+            _stopEvent.Set();
+            try
+            {
+                if (_workerThread != null && _workerThread.IsAlive)
+                {
+                    _workerThread.Join(300);
+                }
+            }
+            catch { }
+            try
+            {
+                if (_wandWindow != null) _wandWindow.Close();
+            }
+            catch { }
+            _stopEvent.Dispose();
+        }
+    }
+
+    // =========================================================================
     // 6. SETTINGS DIALOG WINDOW
     // =========================================================================
     internal class SettingsWindow : Window
@@ -4263,6 +5012,7 @@ namespace ZenWriteQuickAssist
         private System.Windows.Controls.ComboBox _modelCombo;
         private System.Windows.Controls.ComboBox _hotkeyCombo;
         private System.Windows.Controls.CheckBox _instantCheck;
+        private System.Windows.Controls.CheckBox _floatingWandCheck;
         private System.Windows.Controls.CheckBox _startupCheck;
         private TextBlock _statusText;
         private Border _updateBanner;
@@ -4442,6 +5192,16 @@ namespace ZenWriteQuickAssist
                 Margin = new Thickness(0, 0, 0, 10)
             };
             root.Children.Add(_instantCheck);
+
+            _floatingWandCheck = new System.Windows.Controls.CheckBox
+            {
+                Content = "Show floating ZenWrite wand button inside desktop apps",
+                IsChecked = cfg.ShowFloatingWand,
+                Foreground = QuickMenuWindow.BrushFromHex("#E6EDF3"),
+                FontSize = 12.5,
+                Margin = new Thickness(0, 0, 0, 10)
+            };
+            root.Children.Add(_floatingWandCheck);
 
             _startupCheck = new System.Windows.Controls.CheckBox
             {
@@ -4652,6 +5412,7 @@ namespace ZenWriteQuickAssist
                 AiModel = _modelCombo.SelectedItem != null ? _modelCombo.SelectedItem.ToString() : "auto",
                 HotkeyPreset = _hotkeyCombo.SelectedItem != null ? _hotkeyCombo.SelectedItem.ToString() : "Alt+Q",
                 InstantReplace = _instantCheck.IsChecked == true,
+                ShowFloatingWand = _floatingWandCheck.IsChecked == true,
                 StartWithWindows = _startupCheck.IsChecked == true
             };
 
@@ -4679,10 +5440,13 @@ namespace ZenWriteQuickAssist
         private readonly Window _hotkeyHostWindow;
         private HwndSource _hwndSource;
         private QuickMenuWindow _menuWindow;
+        private FloatingWandWindow _floatingWandWindow;
+        private FloatingWandTracker _floatingWandTracker;
         private SettingsWindow _settingsWindow;
         private WinForms.NotifyIcon _trayIcon;
         private WinForms.ToolStripMenuItem _pauseMenuItem;
         private WinForms.ToolStripMenuItem _instantMenuItem;
+        private WinForms.ToolStripMenuItem _floatingWandMenuItem;
         private WinForms.ToolStripMenuItem _updateMenuItem;
         private bool _paused;
         private bool _capturing;
@@ -4713,6 +5477,8 @@ namespace ZenWriteQuickAssist
             _hwndSource.AddHook(WndProc);
 
             _menuWindow = new QuickMenuWindow(this);
+            _floatingWandWindow = new FloatingWandWindow(OnFloatingWandClicked);
+            _floatingWandTracker = new FloatingWandTracker(this, _app, _floatingWandWindow);
             SetupTrayIcon();
             RegisterConfiguredHotkey();
 
@@ -4764,6 +5530,22 @@ namespace ZenWriteQuickAssist
             };
             menu.Items.Add(_instantMenuItem);
 
+            _floatingWandMenuItem = new WinForms.ToolStripMenuItem("Show Floating Wand Button")
+            {
+                CheckOnClick = true,
+                Checked = CurrentSettings.ShowFloatingWand
+            };
+            _floatingWandMenuItem.Click += (s, e) =>
+            {
+                CurrentSettings.ShowFloatingWand = _floatingWandMenuItem.Checked;
+                SettingsStore.Save(CurrentSettings);
+                if (!CurrentSettings.ShowFloatingWand && _floatingWandTracker != null)
+                {
+                    _floatingWandTracker.ForceHideNow();
+                }
+            };
+            menu.Items.Add(_floatingWandMenuItem);
+
             _pauseMenuItem = new WinForms.ToolStripMenuItem("Pause Global Hotkey")
             {
                 CheckOnClick = true,
@@ -4772,8 +5554,15 @@ namespace ZenWriteQuickAssist
             _pauseMenuItem.Click += (s, e) =>
             {
                 _paused = _pauseMenuItem.Checked;
-                if (_paused) UnregisterCurrentHotkey();
-                else RegisterConfiguredHotkey();
+                if (_paused)
+                {
+                    UnregisterCurrentHotkey();
+                    if (_floatingWandTracker != null) _floatingWandTracker.ForceHideNow();
+                }
+                else
+                {
+                    RegisterConfiguredHotkey();
+                }
             };
             menu.Items.Add(_pauseMenuItem);
 
@@ -4940,11 +5729,36 @@ namespace ZenWriteQuickAssist
             }
         }
 
+        public bool IsFloatingWandAllowed()
+        {
+            if (CurrentSettings == null || !CurrentSettings.ShowFloatingWand) return false;
+            if (_paused || _capturing) return false;
+            if (_menuWindow != null && _menuWindow.IsVisible) return false;
+            if (_settingsWindow != null && _settingsWindow.IsLoaded && _settingsWindow.IsVisible) return false;
+            return true;
+        }
+
+        private void OnFloatingWandClicked(IntPtr targetHwnd, Native.POINT anchorPt)
+        {
+            if (_paused || _capturing) return;
+            if (_menuWindow != null && _menuWindow.IsVisible)
+            {
+                _menuWindow.CancelAndHide(true);
+                return;
+            }
+            TriggerQuickAssist(true, targetHwnd, anchorPt);
+        }
+
         public string UpdateSettings(AppSettings updated)
         {
             CurrentSettings = updated;
             SettingsStore.Save(updated);
             if (_instantMenuItem != null) _instantMenuItem.Checked = updated.InstantReplace;
+            if (_floatingWandMenuItem != null) _floatingWandMenuItem.Checked = updated.ShowFloatingWand;
+            if (!updated.ShowFloatingWand && _floatingWandTracker != null)
+            {
+                _floatingWandTracker.ForceHideNow();
+            }
             if (!_paused)
             {
                 bool ok = RegisterConfiguredHotkey();
@@ -4989,12 +5803,26 @@ namespace ZenWriteQuickAssist
 
         private void TriggerQuickAssist()
         {
+            TriggerQuickAssist(false, IntPtr.Zero, null);
+        }
+
+        private void TriggerQuickAssist(bool fromWand, IntPtr overrideHwnd, Native.POINT? overrideAnchor)
+        {
             _capturing = true;
-            IntPtr fgHwnd = Native.GetForegroundWindow();
+            if (_floatingWandTracker != null) _floatingWandTracker.ForceHideNow();
+
+            IntPtr fgHwnd = overrideHwnd != IntPtr.Zero ? overrideHwnd : Native.GetForegroundWindow();
             string proc = Native.GetProcessName(fgHwnd);
             string title = Native.GetWindowTitle(fgHwnd);
             Native.POINT curPt;
-            Native.GetCursorPos(out curPt);
+            if (overrideAnchor.HasValue)
+            {
+                curPt = overrideAnchor.Value;
+            }
+            else
+            {
+                Native.GetCursorPos(out curPt);
+            }
 
             TargetAppContext ctx = GeminiEngine.ClassifyWindow(fgHwnd, proc, title);
             ctx.CursorPos = curPt;
@@ -5021,8 +5849,20 @@ namespace ZenWriteQuickAssist
             {
                 try
                 {
-                    // Wait until user releases Alt/Ctrl/Shift from the hotkey chord
-                    Native.WaitForModifiersRelease(340);
+                    if (fromWand)
+                    {
+                        if (fgHwnd != IntPtr.Zero && Native.GetForegroundWindow() != fgHwnd)
+                        {
+                            Native.ForceForegroundWindow(fgHwnd, IntPtr.Zero, null);
+                            Thread.Sleep(45);
+                        }
+                        Native.ReleaseAllModifiers();
+                    }
+                    else
+                    {
+                        // Wait until user releases Alt/Ctrl/Shift from the hotkey chord
+                        Native.WaitForModifiersRelease(340);
+                    }
 
                     // Step 1: Try copying current highlighted selection
                     Native.SendCtrlKey(Native.VK_C);
@@ -5086,6 +5926,11 @@ namespace ZenWriteQuickAssist
         public void Dispose()
         {
             UnregisterCurrentHotkey();
+            if (_floatingWandTracker != null)
+            {
+                _floatingWandTracker.Dispose();
+                _floatingWandTracker = null;
+            }
             if (_trayIcon != null)
             {
                 _trayIcon.Visible = false;
@@ -5375,6 +6220,64 @@ namespace ZenWriteQuickAssist
                 if (!w.HandleKey(Key.Back, Key.None, false, false) || w.IsCaseExpanded || w.IsCaseFocusActive)
                     throw new Exception("Change case Back collapse failed");
                 results.Add("PASS: Offline Change Case converter & QuickMenuWindow C-key/arrow chip navigation OK");
+
+                // 13. Floating ZenWrite Wand Overlay: process filter, editable filter, Option 1 right-side math & legacy settings default
+                JavaScriptSerializer cfgSer = new JavaScriptSerializer();
+                AppSettings legacyCfg = cfgSer.Deserialize<AppSettings>("{\"ApiKey\":\"\",\"AiModel\":\"auto\",\"HotkeyPreset\":\"Alt+Q\",\"InstantReplace\":false,\"StartWithWindows\":true}");
+                if (!legacyCfg.ShowFloatingWand) throw new Exception("Legacy config should default ShowFloatingWand to true");
+                AppSettings disabledWandCfg = cfgSer.Deserialize<AppSettings>("{\"ShowFloatingWand\":false}");
+                if (disabledWandCfg.ShowFloatingWand) throw new Exception("Explicit ShowFloatingWand=false not respected");
+
+                if (!FloatingWandPositioner.IsSupportedDesktopProcess("WhatsApp.Root", "WhatsApp") ||
+                    !FloatingWandPositioner.IsSupportedDesktopProcess("Antigravity", "ZenWrite - Antigravity") ||
+                    !FloatingWandPositioner.IsSupportedDesktopProcess("ms-teams", "Microsoft Teams") ||
+                    !FloatingWandPositioner.IsSupportedDesktopProcess("slack", "Slack") ||
+                    !FloatingWandPositioner.IsSupportedDesktopProcess("olk", "Outlook") ||
+                    !FloatingWandPositioner.IsSupportedDesktopProcess("ApplicationFrameHost", "WhatsApp") ||
+                    FloatingWandPositioner.IsSupportedDesktopProcess("chrome", "WhatsApp - Google Chrome") ||
+                    FloatingWandPositioner.IsSupportedDesktopProcess("msedge", "Gmail - Edge") ||
+                    FloatingWandPositioner.IsSupportedDesktopProcess("LockApp", "Windows Default Lock Screen") ||
+                    FloatingWandPositioner.IsSupportedDesktopProcess("ZenWriteQuickAssist", ""))
+                {
+                    throw new Exception("FloatingWandPositioner.IsSupportedDesktopProcess mismatch");
+                }
+
+                Rect waWin = new Rect(100, 80, 1200, 820);
+                Rect waInput = new Rect(450, 836, 770, 44); // Stops before right-side Mic/Send
+                Rect btnRect;
+                if (!FloatingWandPositioner.ComputeButtonRectPx(waInput, waWin, "whatsapp", 1.0, out btnRect))
+                    throw new Exception("WhatsApp compose bar wand positioning failed");
+                if (btnRect.Width != 28 || btnRect.Left != (waInput.Right - 28 - 8) || btnRect.Top != (waInput.Top + 8))
+                    throw new Exception("Unexpected WhatsApp Option 1 right-side coords: " + btnRect);
+
+                Rect waWideInput = new Rect(450, 836, 840, 44); // Extends close to window right edge -> must clear Mic/Send
+                if (!FloatingWandPositioner.ComputeButtonRectPx(waWideInput, waWin, "whatsapp", 1.0, out btnRect))
+                    throw new Exception("WhatsApp wide bar wand positioning failed");
+                if ((waWin.Right - btnRect.Right) < 46)
+                    throw new Exception("WhatsApp Mic/Send right-edge clearance not applied: " + btnRect);
+
+                Rect agyInput = new Rect(140, 700, 620, 92); // Multi-line Antigravity prompt box
+                if (!FloatingWandPositioner.ComputeButtonRectPx(agyInput, waWin, "antigravity", 1.0, out btnRect))
+                    throw new Exception("Antigravity prompt wand positioning failed");
+                if (btnRect.Top != (agyInput.Bottom - 28 - 8))
+                    throw new Exception("Antigravity multi-line bottom-right alignment mismatch: " + btnRect);
+
+                Rect tinySearch = new Rect(150, 100, 90, 26);
+                if (FloatingWandPositioner.ComputeButtonRectPx(tinySearch, waWin, "whatsapp", 1.0, out btnRect))
+                    throw new Exception("Tiny search box should be rejected");
+
+                if (!FloatingWandPositioner.IsEditableTypingField(UIA.ControlType.Edit, "Type a message", "", "", false, true, false, false, true, "whatsapp", waInput, waWin) ||
+                    FloatingWandPositioner.IsEditableTypingField(UIA.ControlType.Edit, "Search or start a new chat", "", "", false, true, false, false, true, "whatsapp", waInput, waWin) ||
+                    FloatingWandPositioner.IsEditableTypingField(UIA.ControlType.Edit, "Search messages and people", "", "", false, true, false, false, true, "chat", waInput, waWin) ||
+                    FloatingWandPositioner.IsEditableTypingField(UIA.ControlType.Edit, "Password", "", "", true, true, false, false, true, "general", waInput, waWin))
+                {
+                    throw new Exception("FloatingWandPositioner.IsEditableTypingField filter mismatch");
+                }
+
+                FloatingWandWindow fw = new FloatingWandWindow(null);
+                if (fw.ShowActivated != false || fw.Topmost != true || fw.AllowsTransparency != true || fw.Focusable != false)
+                    throw new Exception("FloatingWandWindow non-activating properties mismatch");
+                results.Add("PASS: Floating ZenWrite Wand (WhatsApp/Antigravity/Teams Option 1 positioning, browser exclusion & non-activating WPF window) OK");
 
                 File.WriteAllLines(System.IO.Path.Combine(System.IO.Path.GetTempPath(), "zenwrite-quickassist-selftest.log"), results.ToArray());
                 return 0;

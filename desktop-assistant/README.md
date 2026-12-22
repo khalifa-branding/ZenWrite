@@ -5,7 +5,12 @@ A lightweight, native Windows global quick-typing AI assistant that works direct
 ## Quick Start
 1. Double-click `ZenWriteQuickAssist.exe` (it sits quietly in your Windows System Tray — bottom-right near the clock).
 2. In **Settings**, paste your Gemini API key (or multiple comma-separated keys for auto-failover) and click **Save Settings**.
-3. Click inside **Antigravity's typing field** (or any desktop app), type rough text (or leave it empty for a quick draft), and press **`Alt + Q`** (configurable in Settings).
+3. Click inside **WhatsApp Desktop**, **Antigravity**, **Microsoft Teams**, **Outlook**, **Slack**, or any desktop app typing field — click the floating **ZenWrite AI wand icon** on the right side of the typing box (next to Mic/Send), or press **`Alt + Q`** (configurable in Settings).
+
+## Floating ZenWrite Wand Button (Desktop Apps)
+- Automatically appears on the right side of active typing boxes in **WhatsApp Desktop**, **Antigravity**, **Microsoft Teams**, **Outlook**, **Slack**, **Telegram**, **Discord**, **Word**, **Notepad**, and other Windows desktop apps (automatically skipped in Chrome/Edge/Firefox so it never duplicates the ZenWrite Chrome Extension).
+- Non-activating overlay: clicking it keeps your selection/cursor intact and opens the ZenWrite menu right above the icon.
+- Toggle anytime via **Settings** or right-click tray menu → **Show Floating Wand Button**.
 
 ## Keyboard Controls Inside the Quick Menu
 
