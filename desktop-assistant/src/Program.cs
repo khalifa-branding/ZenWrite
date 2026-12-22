@@ -28,8 +28,8 @@ using System.Windows.Shapes;
 using Microsoft.Win32;
 using WinForms = System.Windows.Forms;
 
-[assembly: System.Reflection.AssemblyVersion("2.8.9.0")]
-[assembly: System.Reflection.AssemblyFileVersion("2.8.9.0")]
+[assembly: System.Reflection.AssemblyVersion("2.8.10.0")]
+[assembly: System.Reflection.AssemblyFileVersion("2.8.10.0")]
 [assembly: System.Reflection.AssemblyProduct("ZenWrite Quick Assist")]
 
 namespace ZenWriteQuickAssist
@@ -64,6 +64,7 @@ namespace ZenWriteQuickAssist
         public const uint KEYEVENTF_KEYUP = 0x0002;
         public const uint WM_GETOBJECT = 0x003D;
         public const int OBJID_CLIENT = -4;
+        public const int UiaRootObjectId = -25;
         public const uint SMTO_ABORTIFHUNG = 0x0002;
         public const int DWMWA_EXTENDED_FRAME_BOUNDS = 9;
         public const uint PW_RENDERFULLCONTENT = 2;
@@ -420,6 +421,12 @@ namespace ZenWriteQuickAssist
         [DllImport("user32.dll")]
         public static extern bool EnumChildWindows(IntPtr hWndParent, EnumWindowsProc lpEnumFunc, IntPtr lParam);
 
+        [DllImport("user32.dll")]
+        public static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+
+        [DllImport("user32.dll")]
+        public static extern bool IsWindow(IntPtr hWnd);
+
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]
         public static extern int GetClassName(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
 
@@ -451,6 +458,111 @@ namespace ZenWriteQuickAssist
             catch { }
             renderHosts.AddRange(otherHosts);
             return renderHosts;
+        }
+
+        public static bool IsRectMatchingHost(RECT candidateRc, RECT hostRc)
+        {
+            int cw = candidateRc.Right - candidateRc.Left;
+            int ch = candidateRc.Bottom - candidateRc.Top;
+            int hw = hostRc.Right - hostRc.Left;
+            int hh = hostRc.Bottom - hostRc.Top;
+            if (cw < 100 || ch < 80 || hw < 100 || hh < 80) return false;
+
+            int ixLeft = Math.Max(candidateRc.Left, hostRc.Left);
+            int ixTop = Math.Max(candidateRc.Top, hostRc.Top);
+            int ixRight = Math.Min(candidateRc.Right, hostRc.Right);
+            int ixBottom = Math.Min(candidateRc.Bottom, hostRc.Bottom);
+            int iw = ixRight - ixLeft;
+            int ih = ixBottom - ixTop;
+            if (iw <= 0 || ih <= 0) return false;
+
+            double interArea = (double)iw * ih;
+            double candArea = (double)cw * ch;
+            return interArea >= (candArea * 0.50);
+        }
+
+        public static bool HasChildWindowClass(IntPtr parentHwnd, string classSubstring)
+        {
+            if (parentHwnd == IntPtr.Zero || string.IsNullOrEmpty(classSubstring)) return false;
+            bool found = false;
+            try
+            {
+                EnumChildWindows(parentHwnd, delegate(IntPtr child, IntPtr lParam)
+                {
+                    StringBuilder sb = new StringBuilder(128);
+                    GetClassName(child, sb, sb.Capacity);
+                    if (sb.ToString().IndexOf(classSubstring, StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        found = true;
+                        return false;
+                    }
+                    return true;
+                }, IntPtr.Zero);
+            }
+            catch { }
+            return found;
+        }
+
+        public static List<IntPtr> FindHostedWebViewRenderHwnds(IntPtr fgHwnd, RECT fgRect)
+        {
+            List<IntPtr> results = new List<IntPtr>();
+            HashSet<IntPtr> seen = new HashSet<IntPtr>();
+            if (fgHwnd == IntPtr.Zero) return results;
+
+            // 1. Direct Chrome_RenderWidgetHostHWND children under fgHwnd
+            try
+            {
+                EnumChildWindows(fgHwnd, delegate(IntPtr child, IntPtr lParam)
+                {
+                    StringBuilder sb = new StringBuilder(128);
+                    GetClassName(child, sb, sb.Capacity);
+                    if (sb.ToString().IndexOf("Chrome_RenderWidgetHostHWND", StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        RECT rc;
+                        if (GetWindowRect(child, out rc) && (rc.Right - rc.Left) >= 100 && (rc.Bottom - rc.Top) >= 80)
+                        {
+                            if (seen.Add(child)) results.Add(child);
+                        }
+                    }
+                    return true;
+                }, IntPtr.Zero);
+            }
+            catch { }
+
+            if (results.Count > 0) return results;
+
+            // 2. Sibling top-level msedgewebview2 windows (WinUI 3 Visual-Hosted WebView2: WhatsApp Desktop, New Outlook, Teams)
+            try
+            {
+                EnumWindows(delegate(IntPtr h, IntPtr lParam)
+                {
+                    if (h == fgHwnd) return true;
+                    RECT rc;
+                    if (!GetWindowRect(h, out rc) || !IsRectMatchingHost(rc, fgRect)) return true;
+
+                    string proc = GetProcessName(h);
+                    if (!string.Equals(proc, "msedgewebview2", StringComparison.OrdinalIgnoreCase)) return true;
+
+                    EnumChildWindows(h, delegate(IntPtr child, IntPtr cl)
+                    {
+                        StringBuilder sb = new StringBuilder(128);
+                        GetClassName(child, sb, sb.Capacity);
+                        if (sb.ToString().IndexOf("Chrome_RenderWidgetHostHWND", StringComparison.OrdinalIgnoreCase) >= 0)
+                        {
+                            RECT crc;
+                            if (GetWindowRect(child, out crc) && (crc.Right - crc.Left) >= 100 && (crc.Bottom - crc.Top) >= 80)
+                            {
+                                if (seen.Add(child)) results.Add(child);
+                            }
+                        }
+                        return true;
+                    }, IntPtr.Zero);
+                    return true;
+                }, IntPtr.Zero);
+            }
+            catch { }
+
+            return results;
         }
 
         public static bool IsKeyDown(int vk)
@@ -2060,7 +2172,7 @@ namespace ZenWriteQuickAssist
 
     internal static class UpdateEngine
     {
-        public const string CurrentVersion = "2.8.9";
+        public const string CurrentVersion = "2.8.10";
         public const string ManifestUrl = "https://raw.githubusercontent.com/khalifa-branding/ZenWrite/main/desktop-assistant/version.json";
         private static readonly HttpClient UpdateHttp = new HttpClient { Timeout = TimeSpan.FromSeconds(12) };
 
@@ -4797,7 +4909,14 @@ namespace ZenWriteQuickAssist
         private readonly FloatingWandWindow _wandWindow;
         private readonly Thread _workerThread;
         private readonly ManualResetEventSlim _stopEvent = new ManualResetEventSlim(false);
+        private class CachedRenderHost
+        {
+            public IntPtr RenderHwnd;
+            public DateTime ResolvedUtc;
+        }
+
         private readonly Dictionary<IntPtr, DateTime> _webViewWakeTimes = new Dictionary<IntPtr, DateTime>();
+        private readonly Dictionary<IntPtr, CachedRenderHost> _hostedRenderCache = new Dictionary<IntPtr, CachedRenderHost>();
         private volatile bool _disposed;
         private IntPtr _lastShownHwnd = IntPtr.Zero;
         private Rect _lastShownRectPx = Rect.Empty;
@@ -4889,136 +5008,81 @@ namespace ZenWriteQuickAssist
 
             // Gently wake Electron / Chromium / WebView2 accessibility trees (Antigravity, WhatsApp Desktop,
             // Microsoft Teams, Slack, Discord, New Outlook) so UIA exposes the focused composer.
-            WakeChromiumIfNeeded(fgHwnd, ctx.Channel);
+            WakeChromiumIfNeeded(fgHwnd, winRc, ctx.Channel);
 
-            UIA.AutomationElement focused = null;
-            try
-            {
-                focused = UIA.AutomationElement.FocusedElement;
-            }
-            catch { }
+            uint fgPid = 0;
+            Native.GetWindowThreadProcessId(fgHwnd, out fgPid);
 
             Rect btnRectPx = Rect.Empty;
             bool found = false;
+            string lastCt = "";
+            Rect lastFld = Rect.Empty;
 
+            // Step A: Direct focused element (fast path for Antigravity, Slack, Word, Notepad, classic WebView2)
+            UIA.AutomationElement focused = null;
+            try { focused = UIA.AutomationElement.FocusedElement; } catch { }
             if (focused != null)
             {
-                uint fgPid = 0;
-                Native.GetWindowThreadProcessId(fgHwnd, out fgPid);
+                found = TryMatchFocusedElement(focused, fgPid, winRect, ctx, procName, "uia-focus", out btnRectPx, out lastCt, out lastFld);
+            }
 
-                // Walk focused element + up to 5 parent hops so Chromium/Electron/WebView2
-                // contenteditable child nodes (WhatsApp Desktop, Antigravity, Teams) resolve cleanly.
-                UIA.AutomationElement candidate = focused;
-                string lastCt = "";
-                Rect lastFld = Rect.Empty;
-                for (int hop = 0; hop < 6 && candidate != null && !found; hop++)
+            // Step B: WinUI 3 Visual-Hosted WebView2 sibling fallback (WhatsApp Desktop, New Outlook, New Teams)
+            if (!found)
+            {
+                IntPtr renderHwnd = GetOrResolveHostedRenderHwnd(fgHwnd, winRc, ctx.Channel);
+                if (renderHwnd != IntPtr.Zero)
                 {
                     try
                     {
-                        Rect fieldRect = candidate.Current.BoundingRectangle;
-                        if (!fieldRect.IsEmpty && fieldRect.Width >= 100 && fieldRect.Height >= 18)
+                        UIA.AutomationElement renderEl = UIA.AutomationElement.FromHandle(renderHwnd);
+                        if (renderEl != null)
                         {
-                            int candPid = candidate.Current.ProcessId;
-                            bool insideWin = fieldRect.Right > winRect.Left && fieldRect.Left < winRect.Right &&
-                                             fieldRect.Bottom > winRect.Top && fieldRect.Top < winRect.Bottom;
+                            UIA.Condition editTypes = new UIA.OrCondition(
+                                new UIA.PropertyCondition(UIA.AutomationElement.ControlTypeProperty, UIA.ControlType.Edit),
+                                new UIA.PropertyCondition(UIA.AutomationElement.ControlTypeProperty, UIA.ControlType.ComboBox),
+                                new UIA.PropertyCondition(UIA.AutomationElement.ControlTypeProperty, UIA.ControlType.Document));
+                            UIA.Condition focusedEditCond = new UIA.AndCondition(
+                                new UIA.PropertyCondition(UIA.AutomationElement.HasKeyboardFocusProperty, true),
+                                editTypes);
 
-                            if (candPid == (int)fgPid || insideWin)
+                            UIA.AutomationElement webFocused = null;
+                            try { webFocused = renderEl.FindFirst(UIA.TreeScope.Descendants, focusedEditCond); } catch { }
+                            if (webFocused == null)
                             {
-                                UIA.ControlType ct = candidate.Current.ControlType;
-                                lastCt = ct != null ? ct.ProgrammaticName : "";
-                                lastFld = fieldRect;
-                                string elName = "";
-                                string elAutoId = "";
-                                string elClass = "";
-                                string elLocalized = "";
-                                bool isPwd = false;
-                                bool isEn = true;
-                                bool isOff = false;
-                                try { elName = candidate.Current.Name ?? ""; } catch { }
-                                try { elAutoId = candidate.Current.AutomationId ?? ""; } catch { }
-                                try { elClass = candidate.Current.ClassName ?? ""; } catch { }
-                                try { elLocalized = (candidate.Current.LocalizedControlType ?? "").ToLowerInvariant(); } catch { }
-                                try { isPwd = candidate.Current.IsPassword; } catch { }
-                                try { isEn = candidate.Current.IsEnabled; } catch { }
-                                try { isOff = candidate.Current.IsOffscreen; } catch { }
+                                try
+                                {
+                                    webFocused = renderEl.FindFirst(
+                                        UIA.TreeScope.Descendants,
+                                        new UIA.PropertyCondition(UIA.AutomationElement.HasKeyboardFocusProperty, true));
+                                }
+                                catch { }
+                            }
 
-                                bool isReadOnly = false;
-                                bool supportsTextPattern = false;
-                                bool supportsValueOrText = (ct == UIA.ControlType.Edit) ||
-                                    elLocalized.Contains("edit") || elLocalized.Contains("text box") || elLocalized.Contains("textbox");
-                                object patObj;
-                                if (candidate.TryGetCurrentPattern(UIA.ValuePattern.Pattern, out patObj))
-                                {
-                                    supportsValueOrText = true;
-                                    UIA.ValuePattern vp = patObj as UIA.ValuePattern;
-                                    if (vp != null)
-                                    {
-                                        try { isReadOnly = vp.Current.IsReadOnly; } catch { }
-                                    }
-                                }
-                                if (candidate.TryGetCurrentPattern(UIA.TextPattern.Pattern, out patObj))
-                                {
-                                    supportsTextPattern = true;
-                                    supportsValueOrText = true;
-                                }
-
-                                // Promote localized textbox/edit containers (e.g. WebView2/Electron ARIA textbox) to Edit semantics
-                                UIA.ControlType effectiveCt = ct;
-                                if (ct != UIA.ControlType.Edit && ct != UIA.ControlType.Document && ct != UIA.ControlType.ComboBox &&
-                                    (elLocalized.Contains("edit") || elLocalized.Contains("text box") || elLocalized.Contains("textbox")))
-                                {
-                                    effectiveCt = UIA.ControlType.Edit;
-                                }
-
-                                if (FloatingWandPositioner.IsEditableTypingField(
-                                    effectiveCt, elName, elAutoId, elClass, isPwd, isEn, isOff, isReadOnly,
-                                    supportsValueOrText, supportsTextPattern, ctx.Channel, fieldRect, winRect))
-                                {
-                                    double dpiScale = GetDpiScaleForPoint(fieldRect.Right, fieldRect.Top);
-                                    found = FloatingWandPositioner.ComputeButtonRectPx(fieldRect, winRect, ctx.Channel, dpiScale, out btnRectPx);
-                                    if (found)
-                                    {
-                                        string showKey = "show|" + procName + "|" + ctx.Channel + "|" + lastCt + "|" + (int)Math.Round(dpiScale * 100);
-                                        WriteWandDiag(showKey, string.Format(
-                                            "proc={0} | ch={1} | status=show | ct={2} | dpi={3:0.00} | win=({4},{5},{6}x{7}) | fld=({8},{9},{10}x{11}) | btn=({12},{13},{14}x{15})",
-                                            procName, ctx.Channel, lastCt, dpiScale,
-                                            (int)winRect.Left, (int)winRect.Top, (int)winRect.Width, (int)winRect.Height,
-                                            (int)fieldRect.Left, (int)fieldRect.Top, (int)fieldRect.Width, (int)fieldRect.Height,
-                                            (int)btnRectPx.Left, (int)btnRectPx.Top, (int)btnRectPx.Width, (int)btnRectPx.Height));
-                                    }
-                                    else
-                                    {
-                                        string missRectKey = "miss-rect|" + procName + "|" + ctx.Channel + "|" + lastCt;
-                                        WriteWandDiag(missRectKey, string.Format(
-                                            "proc={0} | ch={1} | status=rect-reject | ct={2} | dpi={3:0.00} | win=({4},{5},{6}x{7}) | fld=({8},{9},{10}x{11})",
-                                            procName, ctx.Channel, lastCt, dpiScale,
-                                            (int)winRect.Left, (int)winRect.Top, (int)winRect.Width, (int)winRect.Height,
-                                            (int)fieldRect.Left, (int)fieldRect.Top, (int)fieldRect.Width, (int)fieldRect.Height));
-                                    }
-                                }
+                            if (webFocused != null)
+                            {
+                                string webCt;
+                                Rect webFld;
+                                found = TryMatchFocusedElement(webFocused, fgPid, winRect, ctx, procName, "webview-sibling", out btnRectPx, out webCt, out webFld);
+                                if (!string.IsNullOrEmpty(webCt)) lastCt = webCt;
+                                if (!webFld.IsEmpty) lastFld = webFld;
                             }
                         }
                     }
                     catch { }
+                }
+            }
 
-                    if (!found)
-                    {
-                        try { candidate = UIA.TreeWalker.ControlViewWalker.GetParent(candidate); }
-                        catch { candidate = null; }
-                    }
-                }
-                if (!found)
-                {
-                    string missKey = "miss|" + procName + "|" + ctx.Channel + "|" + lastCt;
-                    WriteWandDiag(missKey, string.Format(
-                        "proc={0} | ch={1} | status=no-match | ct={2} | win=({3},{4},{5}x{6}) | fld=({7},{8},{9}x{10})",
-                        procName, ctx.Channel, lastCt,
-                        (int)winRect.Left, (int)winRect.Top, (int)winRect.Width, (int)winRect.Height,
-                        lastFld.IsEmpty ? 0 : (int)lastFld.Left,
-                        lastFld.IsEmpty ? 0 : (int)lastFld.Top,
-                        lastFld.IsEmpty ? 0 : (int)lastFld.Width,
-                        lastFld.IsEmpty ? 0 : (int)lastFld.Height));
-                }
+            if (!found && (focused != null || !string.IsNullOrEmpty(lastCt)))
+            {
+                string missKey = "miss|" + procName + "|" + ctx.Channel + "|" + lastCt;
+                WriteWandDiag(missKey, string.Format(
+                    "proc={0} | ch={1} | status=no-match | ct={2} | win=({3},{4},{5}x{6}) | fld=({7},{8},{9}x{10})",
+                    procName, ctx.Channel, lastCt,
+                    (int)winRect.Left, (int)winRect.Top, (int)winRect.Width, (int)winRect.Height,
+                    lastFld.IsEmpty ? 0 : (int)lastFld.Left,
+                    lastFld.IsEmpty ? 0 : (int)lastFld.Top,
+                    lastFld.IsEmpty ? 0 : (int)lastFld.Width,
+                    lastFld.IsEmpty ? 0 : (int)lastFld.Height));
             }
 
             if (found)
@@ -5041,7 +5105,166 @@ namespace ZenWriteQuickAssist
             return 190;
         }
 
-        private void WakeChromiumIfNeeded(IntPtr fgHwnd, string channel)
+        private bool TryMatchFocusedElement(
+            UIA.AutomationElement startEl,
+            uint fgPid,
+            Rect winRect,
+            TargetAppContext ctx,
+            string procName,
+            string sourceTag,
+            out Rect btnRectPx,
+            out string lastCt,
+            out Rect lastFld)
+        {
+            btnRectPx = Rect.Empty;
+            lastCt = "";
+            lastFld = Rect.Empty;
+            if (startEl == null) return false;
+
+            bool found = false;
+            UIA.AutomationElement candidate = startEl;
+            // Walk focused element + up to 5 parent hops so Chromium/Electron/WebView2
+            // contenteditable child nodes (WhatsApp Desktop, Antigravity, Teams) resolve cleanly.
+            for (int hop = 0; hop < 6 && candidate != null && !found; hop++)
+            {
+                try
+                {
+                    Rect fieldRect = candidate.Current.BoundingRectangle;
+                    if (!fieldRect.IsEmpty && fieldRect.Width >= 100 && fieldRect.Height >= 18)
+                    {
+                        int candPid = candidate.Current.ProcessId;
+                        bool insideWin = fieldRect.Right > winRect.Left && fieldRect.Left < winRect.Right &&
+                                         fieldRect.Bottom > winRect.Top && fieldRect.Top < winRect.Bottom;
+
+                        if (candPid == (int)fgPid || insideWin)
+                        {
+                            UIA.ControlType ct = candidate.Current.ControlType;
+                            lastCt = ct != null ? ct.ProgrammaticName : "";
+                            lastFld = fieldRect;
+                            string elName = "";
+                            string elAutoId = "";
+                            string elClass = "";
+                            string elLocalized = "";
+                            bool isPwd = false;
+                            bool isEn = true;
+                            bool isOff = false;
+                            try { elName = candidate.Current.Name ?? ""; } catch { }
+                            try { elAutoId = candidate.Current.AutomationId ?? ""; } catch { }
+                            try { elClass = candidate.Current.ClassName ?? ""; } catch { }
+                            try { elLocalized = (candidate.Current.LocalizedControlType ?? "").ToLowerInvariant(); } catch { }
+                            try { isPwd = candidate.Current.IsPassword; } catch { }
+                            try { isEn = candidate.Current.IsEnabled; } catch { }
+                            try { isOff = candidate.Current.IsOffscreen; } catch { }
+
+                            bool isReadOnly = false;
+                            bool supportsTextPattern = false;
+                            bool supportsValueOrText = (ct == UIA.ControlType.Edit) ||
+                                elLocalized.Contains("edit") || elLocalized.Contains("text box") || elLocalized.Contains("textbox");
+                            object patObj;
+                            if (candidate.TryGetCurrentPattern(UIA.ValuePattern.Pattern, out patObj))
+                            {
+                                supportsValueOrText = true;
+                                UIA.ValuePattern vp = patObj as UIA.ValuePattern;
+                                if (vp != null)
+                                {
+                                    try { isReadOnly = vp.Current.IsReadOnly; } catch { }
+                                }
+                            }
+                            if (candidate.TryGetCurrentPattern(UIA.TextPattern.Pattern, out patObj))
+                            {
+                                supportsTextPattern = true;
+                                supportsValueOrText = true;
+                            }
+
+                            // Promote localized textbox/edit containers (e.g. WebView2/Electron ARIA textbox) to Edit semantics
+                            UIA.ControlType effectiveCt = ct;
+                            if (ct != UIA.ControlType.Edit && ct != UIA.ControlType.Document && ct != UIA.ControlType.ComboBox &&
+                                (elLocalized.Contains("edit") || elLocalized.Contains("text box") || elLocalized.Contains("textbox")))
+                            {
+                                effectiveCt = UIA.ControlType.Edit;
+                            }
+
+                            if (FloatingWandPositioner.IsEditableTypingField(
+                                effectiveCt, elName, elAutoId, elClass, isPwd, isEn, isOff, isReadOnly,
+                                supportsValueOrText, supportsTextPattern, ctx.Channel, fieldRect, winRect))
+                            {
+                                double dpiScale = GetDpiScaleForPoint(fieldRect.Right, fieldRect.Top);
+                                found = FloatingWandPositioner.ComputeButtonRectPx(fieldRect, winRect, ctx.Channel, dpiScale, out btnRectPx);
+                                if (found)
+                                {
+                                    string showKey = "show|" + procName + "|" + ctx.Channel + "|" + sourceTag + "|" + lastCt + "|" + (int)Math.Round(dpiScale * 100);
+                                    WriteWandDiag(showKey, string.Format(
+                                        "proc={0} | ch={1} | status=show | via={2} | ct={3} | dpi={4:0.00} | win=({5},{6},{7}x{8}) | fld=({9},{10},{11}x{12}) | btn=({13},{14},{15}x{16})",
+                                        procName, ctx.Channel, sourceTag, lastCt, dpiScale,
+                                        (int)winRect.Left, (int)winRect.Top, (int)winRect.Width, (int)winRect.Height,
+                                        (int)fieldRect.Left, (int)fieldRect.Top, (int)fieldRect.Width, (int)fieldRect.Height,
+                                        (int)btnRectPx.Left, (int)btnRectPx.Top, (int)btnRectPx.Width, (int)btnRectPx.Height));
+                                }
+                                else
+                                {
+                                    string missRectKey = "miss-rect|" + procName + "|" + ctx.Channel + "|" + sourceTag + "|" + lastCt;
+                                    WriteWandDiag(missRectKey, string.Format(
+                                        "proc={0} | ch={1} | status=rect-reject | via={2} | ct={3} | dpi={4:0.00} | win=({5},{6},{7}x{8}) | fld=({9},{10},{11}x{12})",
+                                        procName, ctx.Channel, sourceTag, lastCt, dpiScale,
+                                        (int)winRect.Left, (int)winRect.Top, (int)winRect.Width, (int)winRect.Height,
+                                        (int)fieldRect.Left, (int)fieldRect.Top, (int)fieldRect.Width, (int)fieldRect.Height));
+                                }
+                            }
+                        }
+                    }
+                }
+                catch { }
+
+                if (!found)
+                {
+                    try { candidate = UIA.TreeWalker.ControlViewWalker.GetParent(candidate); }
+                    catch { candidate = null; }
+                }
+            }
+            return found;
+        }
+
+        private IntPtr GetOrResolveHostedRenderHwnd(IntPtr fgHwnd, Native.RECT winRc, string channel)
+        {
+            bool eligible = (channel == "whatsapp" || channel == "chat" || channel == "email");
+            if (!eligible)
+            {
+                eligible = Native.HasChildWindowClass(fgHwnd, "DesktopChildSiteBridge");
+            }
+            if (!eligible) return IntPtr.Zero;
+
+            DateTime now = DateTime.UtcNow;
+            CachedRenderHost cached;
+            if (_hostedRenderCache.TryGetValue(fgHwnd, out cached) &&
+                (now - cached.ResolvedUtc).TotalSeconds < 3.0)
+            {
+                if (cached.RenderHwnd == IntPtr.Zero || Native.IsWindow(cached.RenderHwnd))
+                {
+                    return cached.RenderHwnd;
+                }
+            }
+
+            IntPtr resolved = IntPtr.Zero;
+            List<IntPtr> renderHosts = Native.FindHostedWebViewRenderHwnds(fgHwnd, winRc);
+            if (renderHosts.Count > 0)
+            {
+                resolved = renderHosts[0];
+                try
+                {
+                    Native.WakeAccessibilityObject(resolved);
+                    IntPtr unused;
+                    Native.SendMessageTimeout(resolved, Native.WM_GETOBJECT, IntPtr.Zero, (IntPtr)Native.OBJID_CLIENT, Native.SMTO_ABORTIFHUNG, 100, out unused);
+                    Native.SendMessageTimeout(resolved, Native.WM_GETOBJECT, IntPtr.Zero, (IntPtr)Native.UiaRootObjectId, Native.SMTO_ABORTIFHUNG, 100, out unused);
+                }
+                catch { }
+            }
+
+            if (_hostedRenderCache.Count > 24) _hostedRenderCache.Clear();
+            _hostedRenderCache[fgHwnd] = new CachedRenderHost { RenderHwnd = resolved, ResolvedUtc = now };
+            return resolved;
+        }
+
+        private void WakeChromiumIfNeeded(IntPtr fgHwnd, Native.RECT winRc, string channel)
         {
             DateTime now = DateTime.UtcNow;
             DateTime lastWake;
@@ -5082,6 +5305,16 @@ namespace ZenWriteQuickAssist
                     Native.WakeAccessibilityObject(children[i]);
                     IntPtr unused;
                     Native.SendMessageTimeout(children[i], Native.WM_GETOBJECT, IntPtr.Zero, (IntPtr)Native.OBJID_CLIENT, Native.SMTO_ABORTIFHUNG, 60, out unused);
+                }
+
+                // Also wake sibling Visual-Hosted WebView2 renderer (WhatsApp Desktop, New Outlook, New Teams)
+                IntPtr renderHwnd = GetOrResolveHostedRenderHwnd(fgHwnd, winRc, channel);
+                if (renderHwnd != IntPtr.Zero)
+                {
+                    Native.WakeAccessibilityObject(renderHwnd);
+                    IntPtr unused;
+                    Native.SendMessageTimeout(renderHwnd, Native.WM_GETOBJECT, IntPtr.Zero, (IntPtr)Native.OBJID_CLIENT, Native.SMTO_ABORTIFHUNG, 100, out unused);
+                    Native.SendMessageTimeout(renderHwnd, Native.WM_GETOBJECT, IntPtr.Zero, (IntPtr)Native.UiaRootObjectId, Native.SMTO_ABORTIFHUNG, 100, out unused);
                 }
             }
             catch { }
@@ -6497,7 +6730,33 @@ namespace ZenWriteQuickAssist
                 if (!m2Ok || m2BtnRect.Left < 3750 || m2BtnRect.Left > 3790 || m2BtnRect.Top < 920 || m2BtnRect.Top > 940)
                     throw new Exception("Monitor 2 Antigravity wand rect mismatch: " + m2BtnRect.ToString());
 
-                results.Add("PASS: Floating ZenWrite Wand (Antigravity ComboBox, mixed-DPI Per-Monitor V2 guard & Monitor 2 placement) OK");
+                // Verify WinUI 3 Visual-Hosted WebView2 sibling rect matcher & live WhatsApp composer vs search box
+                Native.RECT waHostRc = new Native.RECT { Left = 1910, Top = -10, Right = 3850, Bottom = 1050 };
+                Native.RECT waWebRc = new Native.RECT { Left = 1920, Top = 1, Right = 3840, Bottom = 1040 };
+                Native.RECT waInsetRc = new Native.RECT { Left = 2300, Top = 120, Right = 3820, Bottom = 1020 };
+                Native.RECT otherMonRc = new Native.RECT { Left = 0, Top = 0, Right = 1920, Bottom = 1040 };
+                if (!Native.IsRectMatchingHost(waWebRc, waHostRc) ||
+                    !Native.IsRectMatchingHost(waInsetRc, waHostRc) ||
+                    Native.IsRectMatchingHost(otherMonRc, waWebRc))
+                {
+                    throw new Exception("IsRectMatchingHost failed for Visual-Hosted WebView2 geometry");
+                }
+
+                Rect waWinRect = new Rect(2390, -10, 2420, 1320);
+                Rect waMsgRect = new Rect(3085, 1238, 1636, 30);
+                Rect waSearchRect = new Rect(2566, 144, 364, 26);
+                if (!FloatingWandPositioner.IsEditableTypingField(
+                        UIA.ControlType.Edit, "Type a message to Contact", "", "x1hx0egp", false, true, false, false, true, true, "whatsapp", waMsgRect, waWinRect) ||
+                    FloatingWandPositioner.IsEditableTypingField(
+                        UIA.ControlType.Edit, "Search or start a new chat", "", "html-input", false, true, false, false, true, true, "whatsapp", waSearchRect, waWinRect))
+                {
+                    throw new Exception("WhatsApp Desktop composer/search classification failed");
+                }
+                Rect waBtnRect;
+                if (!FloatingWandPositioner.ComputeButtonRectPx(waMsgRect, waWinRect, "whatsapp", 1.25, out waBtnRect))
+                    throw new Exception("WhatsApp Desktop ComputeButtonRectPx failed");
+
+                results.Add("PASS: Floating ZenWrite Wand (Antigravity, WinUI 3 WebView2 sibling WhatsApp Desktop & mixed-DPI) OK");
 
                 File.WriteAllLines(System.IO.Path.Combine(System.IO.Path.GetTempPath(), "zenwrite-quickassist-selftest.log"), results.ToArray());
                 return 0;

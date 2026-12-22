@@ -1,8 +1,8 @@
 {
-  "version": "2.8.9",
+  "version": "2.8.10",
   "releasedAt": "2026-12-23",
-  "notes": "Fixed Floating ZenWrite AI Wand on secondary mixed-DPI monitors (e.g. 125% + 100%) using Per-Monitor V2 DPI awareness, DWM mismatch guard, exact Win32 SetWindowPos positioning, and privacy-safe wand diagnostics.",
+  "notes": "Fixed Floating ZenWrite AI Wand in WhatsApp Desktop and WinUI 3 Visual-Hosted WebView2 apps (New Outlook, Teams) by locating and querying the sibling msedgewebview2 Chrome_RenderWidgetHostHWND.",
   "exeUrl": "https://raw.githubusercontent.com/khalifa-branding/ZenWrite/main/desktop-assistant/ZenWriteQuickAssist.exe",
   "zipUrl": "https://github.com/khalifa-branding/ZenWrite/raw/main/ZenWrite-QuickAssist-Windows.zip",
-  "sha256": "76b01917b0dd84483eb3a527ececa4947fdc9204517c624116ee71c1ad146f13"
+  "sha256": "d085f91dfd689ac1c83c195ef8010fd1944b713705d42e58df181e24dc92cda1"
 }
