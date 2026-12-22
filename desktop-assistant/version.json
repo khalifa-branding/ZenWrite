@@ -1,8 +1,8 @@
 {
-  "version": "2.8.8",
+  "version": "2.8.9",
   "releasedAt": "2026-12-23",
-  "notes": "Fixed floating ZenWrite wand detection in Antigravity (ARIA combobox + Electron accessibility wake-up), WhatsApp Desktop & Teams by eliminating cross-thread WPF reads in the background UIA tracker.",
+  "notes": "Fixed Floating ZenWrite AI Wand on secondary mixed-DPI monitors (e.g. 125% + 100%) using Per-Monitor V2 DPI awareness, DWM mismatch guard, exact Win32 SetWindowPos positioning, and privacy-safe wand diagnostics.",
   "exeUrl": "https://raw.githubusercontent.com/khalifa-branding/ZenWrite/main/desktop-assistant/ZenWriteQuickAssist.exe",
   "zipUrl": "https://github.com/khalifa-branding/ZenWrite/raw/main/ZenWrite-QuickAssist-Windows.zip",
-  "sha256": "2a64ea038de7f943815874f8a6da9eecb9f15954e8f582ffe6975f1f67a6a2cc"
+  "sha256": "76b01917b0dd84483eb3a527ececa4947fdc9204517c624116ee71c1ad146f13"
 }

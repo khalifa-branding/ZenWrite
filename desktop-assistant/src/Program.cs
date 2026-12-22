@@ -28,8 +28,8 @@ using System.Windows.Shapes;
 using Microsoft.Win32;
 using WinForms = System.Windows.Forms;
 
-[assembly: System.Reflection.AssemblyVersion("2.8.8.0")]
-[assembly: System.Reflection.AssemblyFileVersion("2.8.8.0")]
+[assembly: System.Reflection.AssemblyVersion("2.8.9.0")]
+[assembly: System.Reflection.AssemblyFileVersion("2.8.9.0")]
 [assembly: System.Reflection.AssemblyProduct("ZenWrite Quick Assist")]
 
 namespace ZenWriteQuickAssist
@@ -67,6 +67,11 @@ namespace ZenWriteQuickAssist
         public const uint SMTO_ABORTIFHUNG = 0x0002;
         public const int DWMWA_EXTENDED_FRAME_BOUNDS = 9;
         public const uint PW_RENDERFULLCONTENT = 2;
+        public static readonly IntPtr DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = new IntPtr(-4);
+        public static readonly IntPtr HWND_TOPMOST = new IntPtr(-1);
+        public const uint SWP_NOSIZE = 0x0001;
+        public const uint SWP_NOACTIVATE = 0x0010;
+        public const uint MONITOR_DEFAULTTONEAREST = 2;
 
         [StructLayout(LayoutKind.Sequential)]
         public struct RECT
@@ -309,19 +314,105 @@ namespace ZenWriteQuickAssist
         [DllImport("user32.dll", SetLastError = true)]
         public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam, uint fuFlags, uint uTimeout, out IntPtr lpdwResult);
 
+        [DllImport("user32.dll", SetLastError = true)]
+        public static extern bool SetProcessDpiAwarenessContext(IntPtr dpiContext);
+
+        [DllImport("shcore.dll")]
+        public static extern int SetProcessDpiAwareness(int awareness);
+
+        [DllImport("user32.dll")]
+        public static extern IntPtr MonitorFromPoint(POINT pt, uint dwFlags);
+
+        [DllImport("shcore.dll")]
+        public static extern int GetDpiForMonitor(IntPtr hmonitor, int dpiType, out uint dpiX, out uint dpiY);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
+
+        public static void EnablePerMonitorDpiAwareness()
+        {
+            try
+            {
+                if (SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)) return;
+            }
+            catch { }
+            try
+            {
+                if (SetProcessDpiAwareness(2) == 0) return;
+            }
+            catch { }
+            try
+            {
+                SetProcessDPIAware();
+            }
+            catch { }
+        }
+
+        public static double GetDpiScaleForPoint(int xPx, int yPx)
+        {
+            try
+            {
+                POINT pt = new POINT { X = xPx, Y = yPx };
+                IntPtr hmon = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
+                if (hmon != IntPtr.Zero)
+                {
+                    uint dpiX = 0;
+                    uint dpiY = 0;
+                    if (GetDpiForMonitor(hmon, 0, out dpiX, out dpiY) == 0 && dpiX >= 72 && dpiX <= 480)
+                    {
+                        return dpiX / 96.0;
+                    }
+                }
+            }
+            catch { }
+            try
+            {
+                using (Graphics g = Graphics.FromHwnd(IntPtr.Zero))
+                {
+                    if (g.DpiX > 0) return g.DpiX / 96.0;
+                }
+            }
+            catch { }
+            return 1.0;
+        }
+
+        public static RECT SelectConsistentWindowRect(RECT dwmRect, bool hasDwm, RECT winRect)
+        {
+            bool validDwm = hasDwm && (dwmRect.Right - dwmRect.Left) > 0 && (dwmRect.Bottom - dwmRect.Top) > 0;
+            bool validWin = (winRect.Right - winRect.Left) > 0 && (winRect.Bottom - winRect.Top) > 0;
+            if (!validDwm) return winRect;
+            if (validWin)
+            {
+                // Reject DWM rect when DPI virtualization causes a >36px divergence between GetWindowRect and DWM
+                if (Math.Abs(dwmRect.Left - winRect.Left) > 36 ||
+                    Math.Abs(dwmRect.Top - winRect.Top) > 36 ||
+                    Math.Abs(dwmRect.Right - winRect.Right) > 36 ||
+                    Math.Abs(dwmRect.Bottom - winRect.Bottom) > 36)
+                {
+                    return winRect;
+                }
+            }
+            return dwmRect;
+        }
+
         public static bool GetAccurateWindowRect(IntPtr hwnd, out RECT rect)
         {
             rect = new RECT();
             if (hwnd == IntPtr.Zero) return false;
+            RECT winRc = new RECT();
+            bool hasWin = false;
+            try { hasWin = GetWindowRect(hwnd, out winRc); } catch { }
+
+            RECT dwmRc = new RECT();
+            bool hasDwm = false;
             try
             {
-                if (DwmGetWindowAttribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, out rect, Marshal.SizeOf(typeof(RECT))) == 0)
-                {
-                    if ((rect.Right - rect.Left) > 0 && (rect.Bottom - rect.Top) > 0) return true;
-                }
+                hasDwm = (DwmGetWindowAttribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, out dwmRc, Marshal.SizeOf(typeof(RECT))) == 0);
             }
             catch { }
-            return GetWindowRect(hwnd, out rect);
+
+            rect = SelectConsistentWindowRect(dwmRc, hasDwm, winRc);
+            return (hasWin || hasDwm) && (rect.Right - rect.Left) > 0 && (rect.Bottom - rect.Top) > 0;
         }
 
         public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
@@ -1969,7 +2060,7 @@ namespace ZenWriteQuickAssist
 
     internal static class UpdateEngine
     {
-        public const string CurrentVersion = "2.8.8";
+        public const string CurrentVersion = "2.8.9";
         public const string ManifestUrl = "https://raw.githubusercontent.com/khalifa-branding/ZenWrite/main/desktop-assistant/version.json";
         private static readonly HttpClient UpdateHttp = new HttpClient { Timeout = TimeSpan.FromSeconds(12) };
 
@@ -2547,36 +2638,37 @@ namespace ZenWriteQuickAssist
         private void PositionNearCursor(Native.POINT pt)
         {
             UpdateLayout();
-            double scaleX = 1.0;
-            double scaleY = 1.0;
-            PresentationSource src = PresentationSource.FromVisual(this);
-            if (src != null && src.CompositionTarget != null)
-            {
-                scaleX = src.CompositionTarget.TransformFromDevice.M11;
-                scaleY = src.CompositionTarget.TransformFromDevice.M22;
-            }
+            double monScale = Native.GetDpiScaleForPoint(pt.X, pt.Y);
+            if (monScale < 0.75 || monScale > 4.0) monScale = 1.0;
 
             WinForms.Screen scr = WinForms.Screen.FromPoint(new System.Drawing.Point(pt.X, pt.Y));
-            double workLeft = scr.WorkingArea.Left * scaleX;
-            double workTop = scr.WorkingArea.Top * scaleY;
-            double workRight = scr.WorkingArea.Right * scaleX;
-            double workBottom = scr.WorkingArea.Bottom * scaleY;
+            int workLeft = scr.WorkingArea.Left;
+            int workTop = scr.WorkingArea.Top;
+            int workRight = scr.WorkingArea.Right;
+            int workBottom = scr.WorkingArea.Bottom;
 
-            double curX = pt.X * scaleX;
-            double curY = pt.Y * scaleY;
-            double w = ActualWidth > 0 ? ActualWidth : 310;
-            double h = ActualHeight > 0 ? ActualHeight : 380;
+            int wPx = (int)Math.Round((ActualWidth > 0 ? ActualWidth : 310) * monScale);
+            int hPx = (int)Math.Round((ActualHeight > 0 ? ActualHeight : 380) * monScale);
 
-            double left = curX - 36;
-            double top = curY - h + 10;
+            int leftPx = pt.X - (int)Math.Round(36.0 * monScale);
+            int topPx = pt.Y - hPx + (int)Math.Round(10.0 * monScale);
+            int padPx = (int)Math.Round(6.0 * monScale);
 
-            if (top < workTop + 6) top = curY + 14;
-            if (top + h > workBottom - 6) top = Math.Max(workTop + 6, workBottom - h - 6);
-            if (left + w > workRight - 6) left = workRight - w - 6;
-            if (left < workLeft + 6) left = workLeft + 6;
+            if (topPx < workTop + padPx) topPx = pt.Y + (int)Math.Round(14.0 * monScale);
+            if (topPx + hPx > workBottom - padPx) topPx = Math.Max(workTop + padPx, workBottom - hPx - padPx);
+            if (leftPx + wPx > workRight - padPx) leftPx = workRight - wPx - padPx;
+            if (leftPx < workLeft + padPx) leftPx = workLeft + padPx;
 
-            Left = Math.Round(left);
-            Top = Math.Round(top);
+            IntPtr hwnd = new WindowInteropHelper(this).Handle;
+            if (hwnd != IntPtr.Zero && IsVisible)
+            {
+                Native.SetWindowPos(hwnd, Native.HWND_TOPMOST, leftPx, topPx, 0, 0, Native.SWP_NOSIZE | Native.SWP_NOACTIVATE);
+            }
+            else
+            {
+                Left = Math.Round(leftPx / monScale);
+                Top = Math.Round(topPx / monScale);
+            }
         }
 
         private void OnWindowDeactivated(object sender, EventArgs e)
@@ -4656,49 +4748,33 @@ namespace ZenWriteQuickAssist
             }
             _badge.ToolTip = "ZenWrite AI (" + (string.IsNullOrWhiteSpace(appName) ? "Desktop" : appName) + " \u00B7 " + (hotkeyPreset ?? "Alt+Q") + ")";
 
-            double scaleX = 1.0;
-            double scaleY = 1.0;
-            PresentationSource src = PresentationSource.FromVisual(this);
-            if (src != null && src.CompositionTarget != null)
-            {
-                scaleX = src.CompositionTarget.TransformFromDevice.M11;
-                scaleY = src.CompositionTarget.TransformFromDevice.M22;
-            }
-            else
-            {
-                try
-                {
-                    using (Graphics g = Graphics.FromHwnd(IntPtr.Zero))
-                    {
-                        if (g.DpiX > 0) scaleX = 96.0 / g.DpiX;
-                        if (g.DpiY > 0) scaleY = 96.0 / g.DpiY;
-                    }
-                }
-                catch { }
-            }
+            double monScale = Native.GetDpiScaleForPoint((int)Math.Round(btnRectPx.Left), (int)Math.Round(btnRectPx.Top));
+            if (monScale < 0.75 || monScale > 4.0) monScale = 1.0;
 
-            double padDip = (CanvasSize - BadgeSize) / 2.0;
-            double targetLeft = Math.Round((btnRectPx.Left * scaleX) - padDip);
-            double targetTop = Math.Round((btnRectPx.Top * scaleY) - padDip);
-
-            if (double.IsNaN(Left) || Math.Abs(Left - targetLeft) >= 1.0) Left = targetLeft;
-            if (double.IsNaN(Top) || Math.Abs(Top - targetTop) >= 1.0) Top = targetTop;
+            int padPx = (int)Math.Round(((CanvasSize - BadgeSize) / 2.0) * monScale);
+            int targetLeftPx = (int)Math.Round(btnRectPx.Left) - padPx;
+            int targetTopPx = (int)Math.Round(btnRectPx.Top) - padPx;
 
             if (!IsVisible)
             {
+                Left = Math.Round(targetLeftPx / monScale);
+                Top = Math.Round(targetTopPx / monScale);
                 Show();
                 _isWandVisible = true;
-                // Re-align if WPF PresentationSource reports a different DPI transform after handle creation
-                PresentationSource afterSrc = PresentationSource.FromVisual(this);
-                if (afterSrc != null && afterSrc.CompositionTarget != null)
-                {
-                    double sx = afterSrc.CompositionTarget.TransformFromDevice.M11;
-                    double sy = afterSrc.CompositionTarget.TransformFromDevice.M22;
-                    double adjLeft = Math.Round((btnRectPx.Left * sx) - padDip);
-                    double adjTop = Math.Round((btnRectPx.Top * sy) - padDip);
-                    if (Math.Abs(Left - adjLeft) >= 1.0) Left = adjLeft;
-                    if (Math.Abs(Top - adjTop) >= 1.0) Top = adjTop;
-                }
+            }
+
+            IntPtr hwnd = new WindowInteropHelper(this).Handle;
+            if (hwnd != IntPtr.Zero)
+            {
+                // Snap directly in physical pixels so mixed-DPI monitors (e.g. 125% + 100%) stay pixel-exact and Topmost
+                Native.SetWindowPos(hwnd, Native.HWND_TOPMOST, targetLeftPx, targetTopPx, 0, 0, Native.SWP_NOSIZE | Native.SWP_NOACTIVATE);
+            }
+            else
+            {
+                double targetLeftDip = Math.Round(targetLeftPx / monScale);
+                double targetTopDip = Math.Round(targetTopPx / monScale);
+                if (double.IsNaN(Left) || Math.Abs(Left - targetLeftDip) >= 1.0) Left = targetLeftDip;
+                if (double.IsNaN(Top) || Math.Abs(Top - targetTopDip) >= 1.0) Top = targetTopDip;
             }
         }
 
@@ -4727,6 +4803,19 @@ namespace ZenWriteQuickAssist
         private Rect _lastShownRectPx = Rect.Empty;
         private string _lastShownAccent = "";
         private int _consecutiveMisses;
+        private string _lastDiagKey = "";
+
+        private void WriteWandDiag(string key, string line)
+        {
+            if (string.Equals(_lastDiagKey, key, StringComparison.Ordinal)) return;
+            _lastDiagKey = key;
+            try
+            {
+                string logPath = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "zenwrite-quickassist-wand.log");
+                File.AppendAllText(logPath, DateTime.UtcNow.ToString("o") + " | " + line + Environment.NewLine, Encoding.UTF8);
+            }
+            catch { }
+        }
 
         public FloatingWandTracker(QuickAssistHost host, System.Windows.Application app, FloatingWandWindow wandWindow)
         {
@@ -4817,10 +4906,12 @@ namespace ZenWriteQuickAssist
                 uint fgPid = 0;
                 Native.GetWindowThreadProcessId(fgHwnd, out fgPid);
 
-                // Walk focused element + up to 3 parent hops so Chromium/Electron/WebView2
+                // Walk focused element + up to 5 parent hops so Chromium/Electron/WebView2
                 // contenteditable child nodes (WhatsApp Desktop, Antigravity, Teams) resolve cleanly.
                 UIA.AutomationElement candidate = focused;
-                for (int hop = 0; hop < 4 && candidate != null && !found; hop++)
+                string lastCt = "";
+                Rect lastFld = Rect.Empty;
+                for (int hop = 0; hop < 6 && candidate != null && !found; hop++)
                 {
                     try
                     {
@@ -4834,6 +4925,8 @@ namespace ZenWriteQuickAssist
                             if (candPid == (int)fgPid || insideWin)
                             {
                                 UIA.ControlType ct = candidate.Current.ControlType;
+                                lastCt = ct != null ? ct.ProgrammaticName : "";
+                                lastFld = fieldRect;
                                 string elName = "";
                                 string elAutoId = "";
                                 string elClass = "";
@@ -4883,6 +4976,25 @@ namespace ZenWriteQuickAssist
                                 {
                                     double dpiScale = GetDpiScaleForPoint(fieldRect.Right, fieldRect.Top);
                                     found = FloatingWandPositioner.ComputeButtonRectPx(fieldRect, winRect, ctx.Channel, dpiScale, out btnRectPx);
+                                    if (found)
+                                    {
+                                        string showKey = "show|" + procName + "|" + ctx.Channel + "|" + lastCt + "|" + (int)Math.Round(dpiScale * 100);
+                                        WriteWandDiag(showKey, string.Format(
+                                            "proc={0} | ch={1} | status=show | ct={2} | dpi={3:0.00} | win=({4},{5},{6}x{7}) | fld=({8},{9},{10}x{11}) | btn=({12},{13},{14}x{15})",
+                                            procName, ctx.Channel, lastCt, dpiScale,
+                                            (int)winRect.Left, (int)winRect.Top, (int)winRect.Width, (int)winRect.Height,
+                                            (int)fieldRect.Left, (int)fieldRect.Top, (int)fieldRect.Width, (int)fieldRect.Height,
+                                            (int)btnRectPx.Left, (int)btnRectPx.Top, (int)btnRectPx.Width, (int)btnRectPx.Height));
+                                    }
+                                    else
+                                    {
+                                        string missRectKey = "miss-rect|" + procName + "|" + ctx.Channel + "|" + lastCt;
+                                        WriteWandDiag(missRectKey, string.Format(
+                                            "proc={0} | ch={1} | status=rect-reject | ct={2} | dpi={3:0.00} | win=({4},{5},{6}x{7}) | fld=({8},{9},{10}x{11})",
+                                            procName, ctx.Channel, lastCt, dpiScale,
+                                            (int)winRect.Left, (int)winRect.Top, (int)winRect.Width, (int)winRect.Height,
+                                            (int)fieldRect.Left, (int)fieldRect.Top, (int)fieldRect.Width, (int)fieldRect.Height));
+                                    }
                                 }
                             }
                         }
@@ -4894,6 +5006,18 @@ namespace ZenWriteQuickAssist
                         try { candidate = UIA.TreeWalker.ControlViewWalker.GetParent(candidate); }
                         catch { candidate = null; }
                     }
+                }
+                if (!found)
+                {
+                    string missKey = "miss|" + procName + "|" + ctx.Channel + "|" + lastCt;
+                    WriteWandDiag(missKey, string.Format(
+                        "proc={0} | ch={1} | status=no-match | ct={2} | win=({3},{4},{5}x{6}) | fld=({7},{8},{9}x{10})",
+                        procName, ctx.Channel, lastCt,
+                        (int)winRect.Left, (int)winRect.Top, (int)winRect.Width, (int)winRect.Height,
+                        lastFld.IsEmpty ? 0 : (int)lastFld.Left,
+                        lastFld.IsEmpty ? 0 : (int)lastFld.Top,
+                        lastFld.IsEmpty ? 0 : (int)lastFld.Width,
+                        lastFld.IsEmpty ? 0 : (int)lastFld.Height));
                 }
             }
 
@@ -4965,15 +5089,7 @@ namespace ZenWriteQuickAssist
 
         private static double GetDpiScaleForPoint(double xPx, double yPx)
         {
-            try
-            {
-                using (Graphics g = Graphics.FromHwnd(IntPtr.Zero))
-                {
-                    if (g.DpiX > 0) return g.DpiX / 96.0;
-                }
-            }
-            catch { }
-            return 1.0;
+            return Native.GetDpiScaleForPoint((int)Math.Round(xPx), (int)Math.Round(yPx));
         }
 
         private void DispatchShow(IntPtr targetHwnd, Rect btnRectPx, string accentHex, string appName)
@@ -6018,7 +6134,7 @@ namespace ZenWriteQuickAssist
         {
             // Enforce TLS 1.2 + TLS 1.3 on .NET Framework 4.8 for Google Gemini HTTPS API
             ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12 | (SecurityProtocolType)12288;
-            try { Native.SetProcessDPIAware(); } catch { }
+            Native.EnablePerMonitorDpiAwareness();
 
             if (args != null && args.Length > 0 && string.Equals(args[0], "--self-test", StringComparison.OrdinalIgnoreCase))
             {
@@ -6357,7 +6473,31 @@ namespace ZenWriteQuickAssist
                 mtaCheck.Start();
                 mtaCheck.Join(2000);
                 if (mtaErr != null) throw new Exception("MTA thread access to FloatingWandWindow failed: " + mtaErr.Message);
-                results.Add("PASS: Floating ZenWrite Wand (Antigravity ComboBox, WhatsApp/Teams Option 1, browser exclusion & MTA thread-safe WPF window) OK");
+
+                // Verify mixed-DPI guard rejects virtualized DWM mismatch and keeps consistent DWM bounds
+                Native.RECT badDwm = new Native.RECT { Left = 1920, Top = 0, Right = 3840, Bottom = 1040 };
+                Native.RECT scaledWin = new Native.RECT { Left = 2389, Top = -11, Right = 4812, Bottom = 1312 };
+                Native.RECT chosenBad = Native.SelectConsistentWindowRect(badDwm, true, scaledWin);
+                if (chosenBad.Left != 2389 || chosenBad.Bottom != 1312)
+                    throw new Exception("SelectConsistentWindowRect failed to reject mixed-DPI DWM mismatch");
+
+                Native.RECT goodWin = new Native.RECT { Left = 1911, Top = -9, Right = 3849, Bottom = 1049 };
+                Native.RECT chosenGood = Native.SelectConsistentWindowRect(badDwm, true, goodWin);
+                if (chosenGood.Left != 1920 || chosenGood.Bottom != 1040)
+                    throw new Exception("SelectConsistentWindowRect rejected consistent DWM bounds");
+
+                // Verify live Monitor 2 Antigravity Message input positioning at 100% DPI
+                Rect m2BtnRect;
+                bool m2Ok = FloatingWandPositioner.ComputeButtonRectPx(
+                    new Rect(2560, 918, 1246, 49),
+                    new Rect(1920, 0, 1920, 1040),
+                    "antigravity",
+                    1.0,
+                    out m2BtnRect);
+                if (!m2Ok || m2BtnRect.Left < 3750 || m2BtnRect.Left > 3790 || m2BtnRect.Top < 920 || m2BtnRect.Top > 940)
+                    throw new Exception("Monitor 2 Antigravity wand rect mismatch: " + m2BtnRect.ToString());
+
+                results.Add("PASS: Floating ZenWrite Wand (Antigravity ComboBox, mixed-DPI Per-Monitor V2 guard & Monitor 2 placement) OK");
 
                 File.WriteAllLines(System.IO.Path.Combine(System.IO.Path.GetTempPath(), "zenwrite-quickassist-selftest.log"), results.ToArray());
                 return 0;
