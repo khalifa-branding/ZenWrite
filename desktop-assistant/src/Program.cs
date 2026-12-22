@@ -28,8 +28,8 @@ using System.Windows.Shapes;
 using Microsoft.Win32;
 using WinForms = System.Windows.Forms;
 
-[assembly: System.Reflection.AssemblyVersion("2.8.7.0")]
-[assembly: System.Reflection.AssemblyFileVersion("2.8.7.0")]
+[assembly: System.Reflection.AssemblyVersion("2.8.8.0")]
+[assembly: System.Reflection.AssemblyFileVersion("2.8.8.0")]
 [assembly: System.Reflection.AssemblyProduct("ZenWrite Quick Assist")]
 
 namespace ZenWriteQuickAssist
@@ -155,6 +155,27 @@ namespace ZenWriteQuickAssist
 
         [DllImport("user32.dll", SetLastError = true)]
         public static extern int SetWindowLong(IntPtr hWnd, int nIndex, int dwNewLong);
+
+        [DllImport("oleacc.dll")]
+        public static extern int AccessibleObjectFromWindow(IntPtr hwnd, uint dwId, ref Guid riid, [MarshalAs(UnmanagedType.IUnknown)] out object ppvObject);
+
+        private static readonly Guid IID_IAccessible = new Guid("618736E0-3C3D-11CF-810C-00AA00389B71");
+
+        public static void WakeAccessibilityObject(IntPtr hwnd)
+        {
+            if (hwnd == IntPtr.Zero) return;
+            try
+            {
+                Guid iid = IID_IAccessible;
+                object acc;
+                int hr = AccessibleObjectFromWindow(hwnd, 0xFFFFFFFCu, ref iid, out acc);
+                if (hr == 0 && acc != null && Marshal.IsComObject(acc))
+                {
+                    try { Marshal.ReleaseComObject(acc); } catch { }
+                }
+            }
+            catch { }
+        }
 
         [DllImport("user32.dll", SetLastError = true)]
         public static extern bool RegisterHotKey(IntPtr hWnd, int id, uint fsModifiers, uint vk);
@@ -1948,7 +1969,7 @@ namespace ZenWriteQuickAssist
 
     internal static class UpdateEngine
     {
-        public const string CurrentVersion = "2.8.7";
+        public const string CurrentVersion = "2.8.8";
         public const string ManifestUrl = "https://raw.githubusercontent.com/khalifa-branding/ZenWrite/main/desktop-assistant/version.json";
         private static readonly HttpClient UpdateHttp = new HttpClient { Timeout = TimeSpan.FromSeconds(12) };
 
@@ -4322,16 +4343,13 @@ namespace ZenWriteQuickAssist
             bool isOffscreen,
             bool isReadOnly,
             bool supportsValueOrText,
+            bool supportsTextPattern,
             string channel,
             Rect fieldRect,
             Rect winRect)
         {
             if (isPassword || !isEnabled || isOffscreen || isReadOnly) return false;
             if (controlType == null) return false;
-
-            bool isEdit = (controlType == UIA.ControlType.Edit);
-            bool isEditableDoc = (controlType == UIA.ControlType.Document && supportsValueOrText);
-            if (!isEdit && !isEditableDoc) return false;
 
             string combined = ((name ?? "") + " " + (automationId ?? "") + " " + (className ?? "")).ToLowerInvariant();
 
@@ -4357,6 +4375,15 @@ namespace ZenWriteQuickAssist
                                      combined.Contains("chat") || combined.Contains("prompt") ||
                                      combined.Contains("compose") || combined.Contains("ask") ||
                                      combined.Contains("write") || combined.Contains("comment");
+
+            bool isEdit = (controlType == UIA.ControlType.Edit);
+            bool isEditableDoc = (controlType == UIA.ControlType.Document && supportsValueOrText);
+            // Modern ARIA chat composers with @mention / slash-command popups (e.g. Antigravity, Slack, Teams)
+            // expose role="combobox" (ControlType.ComboBox) with editable ValuePattern/TextPattern & cursor-text.
+            bool isRichComposerCombo = (controlType == UIA.ControlType.ComboBox) &&
+                                       (supportsTextPattern || combined.Contains("cursor-text") || explicitlyCompose) &&
+                                       (fieldRect.IsEmpty || fieldRect.Width >= 200);
+            if (!isEdit && !isEditableDoc && !isRichComposerCombo) return false;
 
             // In Antigravity / VS Code / Cursor, avoid floating over large Monaco source-code editors
             if (channel == "antigravity" && !explicitlyCompose)
@@ -4458,11 +4485,13 @@ namespace ZenWriteQuickAssist
         private readonly System.Windows.Shapes.Path _sparklePath;
         private IntPtr _targetHwnd = IntPtr.Zero;
         private string _accentHex = "#00A884";
-        private bool _isHovered;
+        private volatile bool _isHovered;
+        private volatile bool _isWandVisible;
         private bool _pressed;
         private Rect _lastRectPx = Rect.Empty;
 
         public bool IsHovered { get { return _isHovered; } }
+        public bool IsWandVisible { get { return _isWandVisible; } }
 
         public FloatingWandWindow(Action<IntPtr, Native.POINT> onWandClick)
         {
@@ -4530,6 +4559,7 @@ namespace ZenWriteQuickAssist
             Content = root;
 
             SourceInitialized += OnSourceInitialized;
+            IsVisibleChanged += (s, e) => { _isWandVisible = IsVisible; };
             MouseEnter += (s, e) => { _isHovered = true; ApplyVisualState(); };
             MouseLeave += (s, e) => { _isHovered = false; _pressed = false; ApplyVisualState(); };
             MouseLeftButtonDown += (s, e) =>
@@ -4657,6 +4687,7 @@ namespace ZenWriteQuickAssist
             if (!IsVisible)
             {
                 Show();
+                _isWandVisible = true;
                 // Re-align if WPF PresentationSource reports a different DPI transform after handle creation
                 PresentationSource afterSrc = PresentationSource.FromVisual(this);
                 if (afterSrc != null && afterSrc.CompositionTarget != null)
@@ -4675,6 +4706,7 @@ namespace ZenWriteQuickAssist
         {
             _isHovered = false;
             _pressed = false;
+            _isWandVisible = false;
             if (IsVisible)
             {
                 Hide();
@@ -4766,11 +4798,9 @@ namespace ZenWriteQuickAssist
 
             TargetAppContext ctx = GeminiEngine.ClassifyWindow(fgHwnd, procName, title);
 
-            // Gently wake WebView2 UIA tree (WhatsApp Desktop, Teams, New Outlook) once every few seconds if needed
-            if (ctx.Channel == "whatsapp" || ctx.Channel == "chat" || ctx.Channel == "email")
-            {
-                WakeWebViewIfNeeded(fgHwnd);
-            }
+            // Gently wake Electron / Chromium / WebView2 accessibility trees (Antigravity, WhatsApp Desktop,
+            // Microsoft Teams, Slack, Discord, New Outlook) so UIA exposes the focused composer.
+            WakeChromiumIfNeeded(fgHwnd, ctx.Channel);
 
             UIA.AutomationElement focused = null;
             try
@@ -4820,6 +4850,7 @@ namespace ZenWriteQuickAssist
                                 try { isOff = candidate.Current.IsOffscreen; } catch { }
 
                                 bool isReadOnly = false;
+                                bool supportsTextPattern = false;
                                 bool supportsValueOrText = (ct == UIA.ControlType.Edit) ||
                                     elLocalized.Contains("edit") || elLocalized.Contains("text box") || elLocalized.Contains("textbox");
                                 object patObj;
@@ -4832,14 +4863,15 @@ namespace ZenWriteQuickAssist
                                         try { isReadOnly = vp.Current.IsReadOnly; } catch { }
                                     }
                                 }
-                                if (!supportsValueOrText && candidate.TryGetCurrentPattern(UIA.TextPattern.Pattern, out patObj))
+                                if (candidate.TryGetCurrentPattern(UIA.TextPattern.Pattern, out patObj))
                                 {
+                                    supportsTextPattern = true;
                                     supportsValueOrText = true;
                                 }
 
                                 // Promote localized textbox/edit containers (e.g. WebView2/Electron ARIA textbox) to Edit semantics
                                 UIA.ControlType effectiveCt = ct;
-                                if (ct != UIA.ControlType.Edit && ct != UIA.ControlType.Document &&
+                                if (ct != UIA.ControlType.Edit && ct != UIA.ControlType.Document && ct != UIA.ControlType.ComboBox &&
                                     (elLocalized.Contains("edit") || elLocalized.Contains("text box") || elLocalized.Contains("textbox")))
                                 {
                                     effectiveCt = UIA.ControlType.Edit;
@@ -4847,7 +4879,7 @@ namespace ZenWriteQuickAssist
 
                                 if (FloatingWandPositioner.IsEditableTypingField(
                                     effectiveCt, elName, elAutoId, elClass, isPwd, isEn, isOff, isReadOnly,
-                                    supportsValueOrText, ctx.Channel, fieldRect, winRect))
+                                    supportsValueOrText, supportsTextPattern, ctx.Channel, fieldRect, winRect))
                                 {
                                     double dpiScale = GetDpiScaleForPoint(fieldRect.Right, fieldRect.Top);
                                     found = FloatingWandPositioner.ComputeButtonRectPx(fieldRect, winRect, ctx.Channel, dpiScale, out btnRectPx);
@@ -4885,14 +4917,30 @@ namespace ZenWriteQuickAssist
             return 190;
         }
 
-        private void WakeWebViewIfNeeded(IntPtr fgHwnd)
+        private void WakeChromiumIfNeeded(IntPtr fgHwnd, string channel)
         {
             DateTime now = DateTime.UtcNow;
             DateTime lastWake;
-            if (_webViewWakeTimes.TryGetValue(fgHwnd, out lastWake) && (now - lastWake).TotalSeconds < 4.0)
+            if (_webViewWakeTimes.TryGetValue(fgHwnd, out lastWake) && (now - lastWake).TotalSeconds < 6.0)
             {
                 return;
             }
+
+            bool shouldWake = (channel == "antigravity" || channel == "whatsapp" || channel == "chat" || channel == "email");
+            if (!shouldWake)
+            {
+                try
+                {
+                    StringBuilder sb = new StringBuilder(128);
+                    Native.GetClassName(fgHwnd, sb, sb.Capacity);
+                    string cls = sb.ToString();
+                    shouldWake = cls.IndexOf("Chrome_WidgetWin", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                 cls.IndexOf("WebView", StringComparison.OrdinalIgnoreCase) >= 0;
+                }
+                catch { }
+            }
+            if (!shouldWake) return;
+
             _webViewWakeTimes[fgHwnd] = now;
             if (_webViewWakeTimes.Count > 24)
             {
@@ -4901,10 +4949,13 @@ namespace ZenWriteQuickAssist
             }
             try
             {
+                // oleacc AccessibleObjectFromWindow reliably activates Chromium/Electron/WebView2 UIA trees
+                Native.WakeAccessibilityObject(fgHwnd);
                 List<IntPtr> children = Native.FindWebViewChildHwnds(fgHwnd);
                 int limit = Math.Min(children.Count, 2);
                 for (int i = 0; i < limit; i++)
                 {
+                    Native.WakeAccessibilityObject(children[i]);
                     IntPtr unused;
                     Native.SendMessageTimeout(children[i], Native.WM_GETOBJECT, IntPtr.Zero, (IntPtr)Native.OBJID_CLIENT, Native.SMTO_ABORTIFHUNG, 60, out unused);
                 }
@@ -4933,7 +4984,7 @@ namespace ZenWriteQuickAssist
                            Math.Abs(_lastShownRectPx.Left - btnRectPx.Left) >= 2.0 ||
                            Math.Abs(_lastShownRectPx.Top - btnRectPx.Top) >= 2.0;
 
-            if (!changed && _wandWindow.IsVisible) return;
+            if (!changed && _wandWindow.IsWandVisible) return;
 
             _lastShownHwnd = targetHwnd;
             _lastShownRectPx = btnRectPx;
@@ -5448,8 +5499,10 @@ namespace ZenWriteQuickAssist
         private WinForms.ToolStripMenuItem _instantMenuItem;
         private WinForms.ToolStripMenuItem _floatingWandMenuItem;
         private WinForms.ToolStripMenuItem _updateMenuItem;
-        private bool _paused;
-        private bool _capturing;
+        private volatile bool _paused;
+        private volatile bool _capturing;
+        private volatile bool _menuVisible;
+        private volatile bool _settingsVisible;
         private bool _updateBalloonActive;
         private Icon _generatedIcon;
 
@@ -5477,6 +5530,7 @@ namespace ZenWriteQuickAssist
             _hwndSource.AddHook(WndProc);
 
             _menuWindow = new QuickMenuWindow(this);
+            _menuWindow.IsVisibleChanged += (s, e) => { _menuVisible = _menuWindow.IsVisible; };
             _floatingWandWindow = new FloatingWandWindow(OnFloatingWandClicked);
             _floatingWandTracker = new FloatingWandTracker(this, _app, _floatingWandWindow);
             SetupTrayIcon();
@@ -5731,10 +5785,9 @@ namespace ZenWriteQuickAssist
 
         public bool IsFloatingWandAllowed()
         {
-            if (CurrentSettings == null || !CurrentSettings.ShowFloatingWand) return false;
-            if (_paused || _capturing) return false;
-            if (_menuWindow != null && _menuWindow.IsVisible) return false;
-            if (_settingsWindow != null && _settingsWindow.IsLoaded && _settingsWindow.IsVisible) return false;
+            AppSettings cfg = CurrentSettings;
+            if (cfg == null || !cfg.ShowFloatingWand) return false;
+            if (_paused || _capturing || _menuVisible || _settingsVisible) return false;
             return true;
         }
 
@@ -5774,10 +5827,15 @@ namespace ZenWriteQuickAssist
         {
             if (_settingsWindow != null && _settingsWindow.IsLoaded)
             {
+                _settingsVisible = true;
                 _settingsWindow.Activate();
                 return;
             }
             _settingsWindow = new SettingsWindow(this);
+            _settingsWindow.IsVisibleChanged += (s, e) => { _settingsVisible = _settingsWindow != null && _settingsWindow.IsVisible; };
+            _settingsWindow.Closed += (s, e) => { _settingsVisible = false; };
+            _settingsVisible = true;
+            if (_floatingWandTracker != null) _floatingWandTracker.ForceHideNow();
             _settingsWindow.Show();
             _settingsWindow.Activate();
         }
@@ -6266,10 +6324,12 @@ namespace ZenWriteQuickAssist
                 if (FloatingWandPositioner.ComputeButtonRectPx(tinySearch, waWin, "whatsapp", 1.0, out btnRect))
                     throw new Exception("Tiny search box should be rejected");
 
-                if (!FloatingWandPositioner.IsEditableTypingField(UIA.ControlType.Edit, "Type a message", "", "", false, true, false, false, true, "whatsapp", waInput, waWin) ||
-                    FloatingWandPositioner.IsEditableTypingField(UIA.ControlType.Edit, "Search or start a new chat", "", "", false, true, false, false, true, "whatsapp", waInput, waWin) ||
-                    FloatingWandPositioner.IsEditableTypingField(UIA.ControlType.Edit, "Search messages and people", "", "", false, true, false, false, true, "chat", waInput, waWin) ||
-                    FloatingWandPositioner.IsEditableTypingField(UIA.ControlType.Edit, "Password", "", "", true, true, false, false, true, "general", waInput, waWin))
+                if (!FloatingWandPositioner.IsEditableTypingField(UIA.ControlType.Edit, "Type a message", "", "", false, true, false, false, true, true, "whatsapp", waInput, waWin) ||
+                    !FloatingWandPositioner.IsEditableTypingField(UIA.ControlType.ComboBox, "Message input", "", "max-h-[300px] cursor-text", false, true, false, false, true, true, "antigravity", agyInput, waWin) ||
+                    FloatingWandPositioner.IsEditableTypingField(UIA.ControlType.ComboBox, "AI Model", "", "", false, true, false, false, true, false, "general", new Rect(100, 100, 180, 28), waWin) ||
+                    FloatingWandPositioner.IsEditableTypingField(UIA.ControlType.Edit, "Search or start a new chat", "", "", false, true, false, false, true, true, "whatsapp", waInput, waWin) ||
+                    FloatingWandPositioner.IsEditableTypingField(UIA.ControlType.Edit, "Search messages and people", "", "", false, true, false, false, true, true, "chat", waInput, waWin) ||
+                    FloatingWandPositioner.IsEditableTypingField(UIA.ControlType.Edit, "Password", "", "", true, true, false, false, true, false, "general", waInput, waWin))
                 {
                     throw new Exception("FloatingWandPositioner.IsEditableTypingField filter mismatch");
                 }
@@ -6277,7 +6337,27 @@ namespace ZenWriteQuickAssist
                 FloatingWandWindow fw = new FloatingWandWindow(null);
                 if (fw.ShowActivated != false || fw.Topmost != true || fw.AllowsTransparency != true || fw.Focusable != false)
                     throw new Exception("FloatingWandWindow non-activating properties mismatch");
-                results.Add("PASS: Floating ZenWrite Wand (WhatsApp/Antigravity/Teams Option 1 positioning, browser exclusion & non-activating WPF window) OK");
+
+                // Prove MTA background thread can read IsHovered & IsWandVisible without throwing WPF cross-thread exception
+                Exception mtaErr = null;
+                Thread mtaCheck = new Thread(() =>
+                {
+                    try
+                    {
+                        bool h = fw.IsHovered;
+                        bool v = fw.IsWandVisible;
+                        if (h || v) throw new Exception("Expected hidden/unhovered initial wand state");
+                    }
+                    catch (Exception ex)
+                    {
+                        mtaErr = ex;
+                    }
+                });
+                mtaCheck.SetApartmentState(ApartmentState.MTA);
+                mtaCheck.Start();
+                mtaCheck.Join(2000);
+                if (mtaErr != null) throw new Exception("MTA thread access to FloatingWandWindow failed: " + mtaErr.Message);
+                results.Add("PASS: Floating ZenWrite Wand (Antigravity ComboBox, WhatsApp/Teams Option 1, browser exclusion & MTA thread-safe WPF window) OK");
 
                 File.WriteAllLines(System.IO.Path.Combine(System.IO.Path.GetTempPath(), "zenwrite-quickassist-selftest.log"), results.ToArray());
                 return 0;

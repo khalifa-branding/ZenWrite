@@ -1,8 +1,8 @@
 {
-  "version": "2.8.7",
+  "version": "2.8.8",
   "releasedAt": "2026-12-23",
-  "notes": "Added clickable floating ZenWrite AI wand button (right side next to Mic/Send) inside all Windows desktop apps including WhatsApp Desktop, Antigravity, Microsoft Teams, Outlook & Slack, with automatic focus/window tracking and Settings/Tray toggle.",
+  "notes": "Fixed floating ZenWrite wand detection in Antigravity (ARIA combobox + Electron accessibility wake-up), WhatsApp Desktop & Teams by eliminating cross-thread WPF reads in the background UIA tracker.",
   "exeUrl": "https://raw.githubusercontent.com/khalifa-branding/ZenWrite/main/desktop-assistant/ZenWriteQuickAssist.exe",
   "zipUrl": "https://github.com/khalifa-branding/ZenWrite/raw/main/ZenWrite-QuickAssist-Windows.zip",
-  "sha256": "7fbf7ba754949b849db8608fb99db2a307bdf080347a40e69bd502683b2e63cc"
+  "sha256": "2a64ea038de7f943815874f8a6da9eecb9f15954e8f582ffe6975f1f67a6a2cc"
 }
