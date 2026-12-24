@@ -28,8 +28,8 @@ using System.Windows.Shapes;
 using Microsoft.Win32;
 using WinForms = System.Windows.Forms;
 
-[assembly: System.Reflection.AssemblyVersion("2.8.10.0")]
-[assembly: System.Reflection.AssemblyFileVersion("2.8.10.0")]
+[assembly: System.Reflection.AssemblyVersion("2.8.11.0")]
+[assembly: System.Reflection.AssemblyFileVersion("2.8.11.0")]
 [assembly: System.Reflection.AssemblyProduct("ZenWrite Quick Assist")]
 
 namespace ZenWriteQuickAssist
@@ -1218,6 +1218,45 @@ namespace ZenWriteQuickAssist
             }
         }
 
+        internal static void AppendCappedLog(string logPath, string entry, long maxBytes)
+        {
+            try
+            {
+                if (File.Exists(logPath))
+                {
+                    FileInfo info = new FileInfo(logPath);
+                    if (info.Length >= maxBytes)
+                    {
+                        const int keepBytes = 65536;
+                        byte[] tail;
+                        using (FileStream fs = new FileStream(logPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                        {
+                            long start = Math.Max(0, fs.Length - keepBytes);
+                            fs.Seek(start, SeekOrigin.Begin);
+                            int len = (int)(fs.Length - start);
+                            tail = new byte[len];
+                            int read = 0;
+                            while (read < len)
+                            {
+                                int n = fs.Read(tail, read, len - read);
+                                if (n <= 0) break;
+                                read += n;
+                            }
+                        }
+                        string tailText = Encoding.UTF8.GetString(tail);
+                        int nl = tailText.IndexOf('\n');
+                        if (nl >= 0 && nl + 1 < tailText.Length)
+                        {
+                            tailText = tailText.Substring(nl + 1);
+                        }
+                        File.WriteAllText(logPath, tailText, Encoding.UTF8);
+                    }
+                }
+                File.AppendAllText(logPath, entry, Encoding.UTF8);
+            }
+            catch { }
+        }
+
         private static void WriteDiagLog(
             TargetAppContext ctx,
             string strategy,
@@ -1245,7 +1284,7 @@ namespace ZenWriteQuickAssist
                     ctx != null ? (ctx.ThreadSource ?? "") : "",
                     elapsedMs,
                     err ?? "");
-                File.AppendAllText(logPath, line + Environment.NewLine, Encoding.UTF8);
+                AppendCappedLog(logPath, line + Environment.NewLine, 262144);
             }
             catch { }
         }
@@ -2172,7 +2211,7 @@ namespace ZenWriteQuickAssist
 
     internal static class UpdateEngine
     {
-        public const string CurrentVersion = "2.8.10";
+        public const string CurrentVersion = "2.8.11";
         public const string ManifestUrl = "https://raw.githubusercontent.com/khalifa-branding/ZenWrite/main/desktop-assistant/version.json";
         private static readonly HttpClient UpdateHttp = new HttpClient { Timeout = TimeSpan.FromSeconds(12) };
 
@@ -4931,7 +4970,7 @@ namespace ZenWriteQuickAssist
             try
             {
                 string logPath = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "zenwrite-quickassist-wand.log");
-                File.AppendAllText(logPath, DateTime.UtcNow.ToString("o") + " | " + line + Environment.NewLine, Encoding.UTF8);
+                ThreadContextReader.AppendCappedLog(logPath, DateTime.UtcNow.ToString("o") + " | " + line + Environment.NewLine, 262144);
             }
             catch { }
         }

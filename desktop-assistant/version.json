@@ -1,8 +1,8 @@
 {
-  "version": "2.8.10",
-  "releasedAt": "2026-12-23",
-  "notes": "Fixed Floating ZenWrite AI Wand in WhatsApp Desktop and WinUI 3 Visual-Hosted WebView2 apps (New Outlook, Teams) by locating and querying the sibling msedgewebview2 Chrome_RenderWidgetHostHWND.",
+  "version": "2.8.11",
+  "releasedAt": "2026-12-24",
+  "notes": "Capped background diagnostic logs in %TEMP% to 256 KB so they never grow unbounded on disk.",
   "exeUrl": "https://raw.githubusercontent.com/khalifa-branding/ZenWrite/main/desktop-assistant/ZenWriteQuickAssist.exe",
   "zipUrl": "https://github.com/khalifa-branding/ZenWrite/raw/main/ZenWrite-QuickAssist-Windows.zip",
-  "sha256": "d085f91dfd689ac1c83c195ef8010fd1944b713705d42e58df181e24dc92cda1"
+  "sha256": "4b6898dbfd35e11e4d7095351028313706c586b5bba193e8beff59fab17dd32c"
 }

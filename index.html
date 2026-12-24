@@ -3129,7 +3129,7 @@
             display: flex;
             align-items: center;
             gap: 12px;
-            z-index: 350;
+            z-index: 380;
             opacity: 0;
             pointer-events: none;
             transition: all 0.25s cubic-bezier(0.16, 1, 0.3, 1);
@@ -3807,8 +3807,8 @@
             <a href="chrome-extension.zip" download class="sidebar-footer-btn" style="text-decoration: none; box-sizing: border-box;" aria-label="Download ZenWrite Chrome Extension">
                 <i class="ti ti-download" aria-hidden="true"></i> Get Extension
             </a>
-            <a href="ZenWrite-QuickAssist-Windows.zip" download class="sidebar-footer-btn" style="text-decoration: none; box-sizing: border-box;" aria-label="Download ZenWrite Quick Assist v2.8.10 for Windows (Alt+Q)" title="ZenWrite Quick Assist v2.8.10 — Floating Wand in WhatsApp Desktop & Antigravity, offline Change Case & Smart Write a reply (R)">
-                <i class="ti ti-brand-windows" aria-hidden="true"></i> Get Windows App <span style="margin-left: auto; font-size: 0.68rem; font-weight: 700; padding: 1px 6px; border-radius: 999px; background: var(--accent-glow); color: var(--accent-color); border: 1px solid var(--accent-color); line-height: 1.3;">v2.8.10</span>
+            <a href="ZenWrite-QuickAssist-Windows.zip" download class="sidebar-footer-btn" style="text-decoration: none; box-sizing: border-box;" aria-label="Download ZenWrite Quick Assist v2.8.11 for Windows (Alt+Q)" title="ZenWrite Quick Assist v2.8.11 — Floating Wand in WhatsApp Desktop & Antigravity, offline Change Case & Smart Write a reply (R)">
+                <i class="ti ti-brand-windows" aria-hidden="true"></i> Get Windows App <span style="margin-left: auto; font-size: 0.68rem; font-weight: 700; padding: 1px 6px; border-radius: 999px; background: var(--accent-glow); color: var(--accent-color); border: 1px solid var(--accent-color); line-height: 1.3;">v2.8.11</span>
             </a>
         </div>
     </aside>
@@ -4292,9 +4292,11 @@
                     <select class="form-select" id="modelSelect" aria-label="Select AI Model">
                         <option value="auto" selected>⚡ Smart Auto-Failover (Cycles active Gemini models)</option>
                         <option value="gemini-3.5-flash-lite">Gemini 3.5 Flash Lite (Latest Fast Model / High Quota)</option>
+                        <option value="gemini-3.8-flash">Gemini 3.8 Flash (Advanced Reasoning)</option>
+                        <option value="gemini-3.6-flash">Gemini 3.6 Flash (Fast &amp; Capable)</option>
+                        <option value="gemini-3.5-flash">Gemini 3.5 Flash (Balanced)</option>
                         <option value="gemini-2.5-flash">Gemini 2.5 Flash (Balanced)</option>
                         <option value="gemini-2.5-flash-lite">Gemini 2.5 Flash Lite (High Speed)</option>
-                        <option value="gemini-3.8-flash">Gemini 3.8 Flash (Advanced Reasoning)</option>
                         <option value="custom">Custom Model ID...</option>
                     </select>
                 </div>
@@ -5230,7 +5232,7 @@ Works natively across **Antigravity**, **WhatsApp Desktop**, **Microsoft Teams**
                     item.innerHTML = `
                     <div class="doc-title-wrapper">
                         <i class="ti ti-book-2"></i>
-                        <span class="doc-title-text">${doc.title}</span>
+                        <span class="doc-title-text">${escapeHtml(doc.title)}</span>
                     </div>
                     <span class="doc-guide-badge" title="Pinned guide — cannot be deleted"><i class="ti ti-pin"></i> Guide</span>
                 `;
@@ -5238,7 +5240,7 @@ Works natively across **Antigravity**, **WhatsApp Desktop**, **Microsoft Teams**
                     item.innerHTML = `
                     <div class="doc-title-wrapper">
                         <i class="ti ti-file-text"></i>
-                        <span class="doc-title-text">${doc.title}</span>
+                        <span class="doc-title-text">${escapeHtml(doc.title)}</span>
                     </div>
                     <div class="doc-item-actions">
                         <button class="doc-action-btn delete-btn" title="Delete Document">
@@ -5662,10 +5664,18 @@ Works natively across **Antigravity**, **WhatsApp Desktop**, **Microsoft Teams**
                     editorAiBtn.setAttribute('title', `AI Actions on selected ${selWords} words`);
                 }
 
-                // Activate Floating Mobile Selection Pill
+                // Activate Floating Mobile Selection Pill (only when no modal or sheet is open)
                 if (window.innerWidth <= 768) {
                     const pill = document.getElementById('mobileSelectionPill');
-                    if (pill) pill.classList.add('active');
+                    const anyModalOpen = !!(activeModalEl && activeModalEl.style.display !== 'none');
+                    const anySheetOpen = !!document.querySelector('.mobile-action-sheet.active');
+                    if (pill) {
+                        if (anyModalOpen || anySheetOpen) {
+                            pill.classList.remove('active');
+                        } else {
+                            pill.classList.add('active');
+                        }
+                    }
                 }
             } else {
                 hideSelectionUI();
@@ -5740,9 +5750,11 @@ Works natively across **Antigravity**, **WhatsApp Desktop**, **Microsoft Teams**
         const keyCooldowns = new Map(); // key -> timestamp (ms) when cooldown expires
         const ACTIVE_GEMINI_MODELS = [
             'gemini-3.5-flash-lite',
+            'gemini-3.8-flash',
+            'gemini-3.6-flash',
+            'gemini-3.5-flash',
             'gemini-2.5-flash',
-            'gemini-2.5-flash-lite',
-            'gemini-3.8-flash'
+            'gemini-2.5-flash-lite'
         ];
         let discoveredActiveModels = [...ACTIVE_GEMINI_MODELS];
 
@@ -6174,7 +6186,7 @@ Do not wrap the JSON output in markdown formatting (do not include \`\`\`json or
 <html>
 <head>
     <meta charset="utf-8">
-    <title>${doc.title}</title>
+    <title>${escapeHtml(doc.title)}</title>
     <style>
         body { font-family: sans-serif; line-height: 1.6; max-width: 800px; margin: 40px auto; padding: 0 20px; }
         pre { background: #f4f4f4; padding: 15px; border-radius: 5px; }
@@ -6191,7 +6203,7 @@ Do not wrap the JSON output in markdown formatting (do not include \`\`\`json or
             } else if (format === 'doc') {
                 fileContent = `<html xmlns:o='urn:schemas-microsoft-com:office:office' xmlns:w='urn:schemas-microsoft-com:office:word' xmlns='http://www.w3.org/TR/REC-html40'>
 <head>
-    <title>${doc.title}</title>
+    <title>${escapeHtml(doc.title)}</title>
     <!--[if gte mso 9]>
     <xml>
         <w:WordDocument>
@@ -7450,7 +7462,7 @@ Do not wrap the JSON output in markdown formatting (do not include \`\`\`json or
                 sentence: 'Sentence case'
             };
             if (typeof showUndoToast === 'function') {
-                showUndoToast(`Converted to ${labels[mode] || mode}`, 'case');
+                showUndoToast(`Converted to ${labels[mode] || mode}`, { content: val, start, end });
             }
         }
 
@@ -8780,7 +8792,7 @@ Do not wrap the JSON output in markdown formatting (do not include \`\`\`json or
         // Register Service Worker with instant update check
         if ('serviceWorker' in navigator) {
             window.addEventListener('load', () => {
-                navigator.serviceWorker.register('./sw.js?v=2.8.20', { updateViaCache: 'none' })
+                navigator.serviceWorker.register('./sw.js?v=2.8.21', { updateViaCache: 'none' })
                     .then((reg) => {
                         console.log('[ZenWrite PWA] Service Worker registered with scope:', reg.scope);
                         reg.update(); // Check for fresh worker immediately
@@ -9671,6 +9683,13 @@ Do not wrap the JSON output in markdown formatting (do not include \`\`\`json or
                 if (previewPane) previewPane.style.display = '';
             }
             if (typeof updateBackdropState === 'function') updateBackdropState();
+            const urlParams = new URLSearchParams(window.location.search);
+            if (urlParams.get('action') === 'new') {
+                createDocument();
+                if (window.history && window.history.replaceState) {
+                    window.history.replaceState({}, '', window.location.pathname + window.location.hash);
+                }
+            }
         };
 
     </script>
