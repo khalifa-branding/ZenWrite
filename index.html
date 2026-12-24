@@ -2873,8 +2873,7 @@
             max-height: 76dvh;
             overflow-y: auto;
             -webkit-overflow-scrolling: touch;
-            padding: 16px 16px;
-            padding-bottom: max(20px, env(safe-area-inset-bottom, 20px));
+            padding: 16px max(18px, env(safe-area-inset-right, 18px)) max(26px, calc(18px + env(safe-area-inset-bottom, 0px))) max(18px, env(safe-area-inset-left, 18px));
             z-index: 310;
             transform: translateY(105%);
             transition: transform 0.3s cubic-bezier(0.16, 1, 0.3, 1);
@@ -3037,7 +3036,7 @@
         .mobile-selection-pill {
             display: none;
             position: fixed;
-            bottom: calc(64px + env(safe-area-inset-bottom, 12px));
+            bottom: calc(86px + env(safe-area-inset-bottom, 12px));
             left: 50%;
             transform: translateX(-50%) translateY(24px) scale(0.96);
             background: var(--bg-secondary);
@@ -3118,7 +3117,7 @@
         /* Non-Destructive Undo Toast */
         .undo-toast {
             position: fixed;
-            bottom: calc(72px + env(safe-area-inset-bottom, 16px));
+            bottom: calc(90px + env(safe-area-inset-bottom, 16px));
             left: 50%;
             transform: translateX(-50%) translateY(20px);
             background: var(--bg-secondary);
@@ -3241,6 +3240,7 @@
                 position: fixed;
                 inset: 0;
                 width: 100%;
+                padding: 0 !important;
             }
 
             /* Prevent unwanted iOS auto-zoom */
@@ -3251,8 +3251,9 @@
             .main-workspace {
                 display: flex !important;
                 flex-direction: column !important;
-                height: 100%;
-                height: var(--mobile-vh, 100dvh);
+                height: 100% !important;
+                flex: 1 1 auto;
+                min-height: 0;
                 width: 100%;
                 max-width: 100vw;
                 position: relative;
@@ -3410,7 +3411,9 @@
                 padding-top: env(safe-area-inset-top, 0px);
                 padding-left: max(10px, env(safe-area-inset-left, 0px));
                 padding-right: max(10px, env(safe-area-inset-right, 0px));
-                height: 56px;
+                height: calc(56px + env(safe-area-inset-top, 0px));
+                min-height: calc(56px + env(safe-area-inset-top, 0px));
+                flex-shrink: 0;
                 gap: 8px;
                 display: flex;
                 align-items: center;
@@ -3572,13 +3575,25 @@
                 grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
                 align-items: center;
                 gap: 8px;
-                padding: 8px 10px;
-                padding-bottom: max(8px, env(safe-area-inset-bottom, 8px));
+                padding-top: 10px;
+                padding-left: max(18px, env(safe-area-inset-left, 18px));
+                padding-right: max(18px, env(safe-area-inset-right, 18px));
+                padding-bottom: max(24px, calc(14px + env(safe-area-inset-bottom, 0px)));
                 background: var(--bg-secondary);
                 backdrop-filter: blur(16px);
                 -webkit-backdrop-filter: blur(16px);
                 border-top: 1px solid var(--border-color);
                 overflow: hidden !important;
+            }
+
+            .mobile-format-toolbar .format-btn {
+                border-radius: 14px;
+            }
+
+            html.keyboard-open .mobile-format-toolbar {
+                padding-left: 10px;
+                padding-right: 10px;
+                padding-bottom: 8px;
             }
 
             .mobile-word-badge {
@@ -7334,8 +7349,11 @@ Do not wrap the JSON output in markdown formatting (do not include \`\`\`json or
         function syncMobileViewportHeight() {
             if (window.innerWidth <= 768 && window.visualViewport) {
                 document.documentElement.style.setProperty('--mobile-vh', Math.round(window.visualViewport.height) + 'px');
+                const keyboardOpen = (window.innerHeight - window.visualViewport.height) > 120;
+                document.documentElement.classList.toggle('keyboard-open', keyboardOpen);
             } else {
                 document.documentElement.style.removeProperty('--mobile-vh');
+                document.documentElement.classList.remove('keyboard-open');
             }
         }
         if (window.visualViewport) {
@@ -8792,7 +8810,7 @@ Do not wrap the JSON output in markdown formatting (do not include \`\`\`json or
         // Register Service Worker with instant update check
         if ('serviceWorker' in navigator) {
             window.addEventListener('load', () => {
-                navigator.serviceWorker.register('./sw.js?v=2.8.21', { updateViaCache: 'none' })
+                navigator.serviceWorker.register('./sw.js?v=2.8.22', { updateViaCache: 'none' })
                     .then((reg) => {
                         console.log('[ZenWrite PWA] Service Worker registered with scope:', reg.scope);
                         reg.update(); // Check for fresh worker immediately
