@@ -1287,7 +1287,10 @@
 
         .editor-textarea {
             flex: 1;
+            width: 100%;
+            max-width: 100%;
             height: 100%;
+            min-width: 0;
             min-height: 0;
             border: none;
             background-color: var(--editor-bg);
@@ -1300,25 +1303,54 @@
             outline: none;
             tab-size: 4;
             overflow-y: auto;
+            overflow-x: hidden;
+            white-space: pre-wrap;
+            overflow-wrap: break-word;
+            word-wrap: break-word;
             box-sizing: border-box;
         }
 
         .preview-pane {
             border-left: 1px solid var(--border-color);
             background-color: var(--preview-bg);
+            min-width: 0;
+            max-width: 100%;
+            overflow-x: hidden;
         }
 
         .preview-content {
             flex: 1 1 auto;
             min-height: 0;
+            min-width: 0;
+            max-width: 100%;
             padding: 24px;
             overflow-y: auto;
+            overflow-x: hidden;
+            overflow-wrap: anywhere;
+            word-break: break-word;
             line-height: 1.7;
             font-family: 'Inter', sans-serif;
             font-size: 1rem;
             color: var(--text-primary);
             box-sizing: border-box;
             width: 100%;
+        }
+
+        .preview-content p,
+        .preview-content li,
+        .preview-content a,
+        .preview-content blockquote,
+        .preview-content h1,
+        .preview-content h2,
+        .preview-content h3 {
+            overflow-wrap: anywhere;
+            word-break: break-word;
+            max-width: 100%;
+        }
+
+        .preview-content img {
+            max-width: 100%;
+            height: auto;
         }
 
         /* Markdown Styling inside preview */
@@ -1352,6 +1384,8 @@
             border-radius: 4px;
             font-size: 0.85em;
             border: 1px solid var(--border-color);
+            overflow-wrap: anywhere;
+            word-break: break-word;
         }
 
         .preview-content pre {
@@ -1359,8 +1393,10 @@
             border: 1px solid var(--border-color);
             border-radius: 8px;
             padding: 16px;
+            max-width: 100%;
             overflow-x: auto;
             margin-bottom: 1.2em;
+            box-sizing: border-box;
         }
 
         .preview-content pre code {
@@ -2661,22 +2697,22 @@
             display: none;
         }
 
-        /* Mobile Quick Markdown Formatting Toolbar */
+        /* Mobile Quick Bottom Dock (Zero Horizontal Scroll) */
         .mobile-format-toolbar {
             display: none;
-            position: sticky;
-            bottom: 0;
-            left: 0;
-            right: 0;
+            position: relative;
             background: var(--bg-secondary);
             border-top: 1px solid var(--border-color);
-            padding: 6px 10px;
-            padding-bottom: calc(6px + env(safe-area-inset-bottom));
+            padding: 8px 10px;
+            padding-bottom: max(8px, env(safe-area-inset-bottom, 8px));
             gap: 8px;
-            overflow-x: auto;
-            -webkit-overflow-scrolling: touch;
+            overflow: hidden;
+            flex-shrink: 0;
             z-index: 35;
             box-shadow: 0 -4px 16px var(--shadow-color);
+            box-sizing: border-box;
+            width: 100%;
+            max-width: 100%;
         }
 
         .mobile-format-toolbar::-webkit-scrollbar {
@@ -2684,25 +2720,130 @@
         }
 
         .format-btn {
-            flex: 0 0 auto;
+            width: 100%;
+            min-width: 0;
             background: var(--bg-primary);
             color: var(--text-primary);
             border: 1px solid var(--border-color);
             border-radius: 10px;
             font-family: 'Outfit', sans-serif;
-            font-size: 0.88rem;
+            font-size: 0.82rem;
             font-weight: 600;
-            padding: 6px 14px;
+            padding: 8px 6px;
             min-height: 44px;
-            min-width: 44px;
             display: inline-flex;
             align-items: center;
             justify-content: center;
+            gap: 5px;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
             cursor: pointer;
             transition: all 0.15s cubic-bezier(0.16, 1, 0.3, 1);
             user-select: none;
             -webkit-user-select: none;
             touch-action: manipulation;
+            box-sizing: border-box;
+        }
+
+        .format-btn.mobile-dock-ai {
+            color: var(--accent-color);
+            background: var(--accent-glow);
+            border-color: var(--accent-color);
+            font-weight: 700;
+        }
+
+        .mobile-sheet-section-title {
+            font-size: 0.72rem;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.06em;
+            color: var(--text-secondary);
+            margin: 12px 0 8px;
+        }
+
+        .mobile-sheet-section-title:first-child {
+            margin-top: 0;
+        }
+
+        .mobile-ai-grid,
+        .mobile-case-grid {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 8px;
+        }
+
+        .mobile-format-grid {
+            display: grid;
+            grid-template-columns: repeat(4, minmax(0, 1fr));
+            gap: 8px;
+        }
+
+        .mobile-sheet-btn {
+            display: inline-flex;
+            align-items: center;
+            justify-content: flex-start;
+            gap: 7px;
+            min-height: 44px;
+            padding: 8px 10px;
+            border-radius: 10px;
+            border: 1px solid var(--border-color);
+            background: var(--bg-primary);
+            color: var(--text-primary);
+            font-family: 'Inter', sans-serif;
+            font-size: 0.82rem;
+            font-weight: 600;
+            cursor: pointer;
+            touch-action: manipulation;
+            min-width: 0;
+            text-align: left;
+        }
+
+        .mobile-sheet-btn:active {
+            transform: scale(0.97);
+            background: var(--accent-glow);
+            border-color: var(--accent-color);
+        }
+
+        .mobile-sheet-btn.center {
+            justify-content: center;
+            flex-direction: column;
+            gap: 3px;
+            font-size: 0.76rem;
+            padding: 8px 4px;
+            text-align: center;
+        }
+
+        .mobile-sheet-btn.accent {
+            color: var(--accent-color);
+            background: var(--accent-glow);
+            border-color: var(--accent-color);
+        }
+
+        .mobile-sheet-btn.danger {
+            color: #EF4444;
+        }
+
+        .mobile-sheet-custom-row {
+            display: flex;
+            gap: 8px;
+            margin-top: 12px;
+        }
+
+        .mobile-sheet-custom-row input {
+            flex: 1 1 auto;
+            min-width: 0;
+            border-radius: 10px;
+            border: 1px solid var(--border-color);
+            background: var(--bg-primary);
+            color: var(--text-primary);
+            padding: 10px 12px;
+            font-size: 16px;
+            outline: none;
+        }
+
+        .mobile-sheet-custom-row input:focus {
+            border-color: var(--accent-color);
         }
 
         .format-btn:active {
@@ -2729,8 +2870,11 @@
             border-top: 1px solid var(--border-color);
             border-radius: 24px 24px 0 0;
             box-shadow: 0 -16px 56px rgba(0, 0, 0, 0.35);
-            padding: 16px 20px;
-            padding-bottom: calc(24px + env(safe-area-inset-bottom));
+            max-height: 76dvh;
+            overflow-y: auto;
+            -webkit-overflow-scrolling: touch;
+            padding: 16px 16px;
+            padding-bottom: max(20px, env(safe-area-inset-bottom, 20px));
             z-index: 310;
             transform: translateY(105%);
             transition: transform 0.3s cubic-bezier(0.16, 1, 0.3, 1);
@@ -2901,20 +3045,18 @@
             box-shadow: 0 12px 36px rgba(0, 0, 0, 0.45);
             backdrop-filter: blur(12px);
             -webkit-backdrop-filter: blur(12px);
-            border-radius: 30px;
+            border-radius: 22px;
             padding: 4px 6px;
             align-items: center;
+            justify-content: center;
+            flex-wrap: wrap;
             gap: 4px;
             z-index: 220;
             opacity: 0;
             pointer-events: none;
             transition: transform 0.22s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.18s ease;
             max-width: calc(100vw - 20px);
-            white-space: nowrap;
-            overflow-x: auto;
-            scrollbar-width: none;
-            -ms-overflow-style: none;
-            -webkit-overflow-scrolling: touch;
+            overflow: visible;
         }
 
         .mobile-selection-pill::-webkit-scrollbar {
@@ -3089,10 +3231,12 @@
 
             html, body {
                 height: 100%;
-                height: 100dvh;
+                height: var(--mobile-vh, 100dvh);
                 min-height: -webkit-fill-available;
-                overflow-x: hidden;
+                max-width: 100vw;
+                overflow: hidden;
                 position: fixed;
+                inset: 0;
                 width: 100%;
             }
 
@@ -3102,9 +3246,12 @@
             }
 
             .main-workspace {
+                display: flex !important;
+                flex-direction: column !important;
                 height: 100%;
-                height: 100dvh;
-                padding-bottom: env(safe-area-inset-bottom, 0px);
+                height: var(--mobile-vh, 100dvh);
+                width: 100%;
+                max-width: 100vw;
                 position: relative;
                 overflow: hidden;
             }
@@ -3277,13 +3424,25 @@
             }
 
             .menu-toggle-btn {
-                min-width: 44px;
-                min-height: 44px;
-                padding: 10px;
+                min-width: 40px;
+                min-height: 40px;
+                padding: 8px;
                 display: flex;
                 align-items: center;
                 justify-content: center;
                 touch-action: manipulation;
+                flex-shrink: 0;
+            }
+
+            .menu-toggle-label {
+                display: none !important;
+            }
+
+            #headerNewDocBtn {
+                padding: 0 10px !important;
+                min-height: 38px !important;
+                font-size: 0.82rem !important;
+                flex-shrink: 0;
             }
 
             .active-doc-title-input {
@@ -3342,10 +3501,12 @@
                 display: flex !important;
                 flex-direction: column !important;
                 position: relative;
-                flex: 1;
+                flex: 1 1 auto !important;
                 width: 100% !important;
-                height: calc(100% - 56px - 34px);
-                min-height: 0;
+                max-width: 100% !important;
+                height: auto !important;
+                min-height: 0 !important;
+                min-width: 0 !important;
                 overflow: hidden !important;
             }
 
@@ -3402,30 +3563,32 @@
                 line-height: 1.7 !important;
             }
 
-            /* Bottom Formatting Bar */
+            /* Fixed 4-Button Bottom Dock (Zero Horizontal Scrolling) */
             .mobile-format-toolbar {
-                display: flex !important;
+                display: grid !important;
+                grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
                 align-items: center;
-                gap: 6px;
-                padding: 8px 12px;
+                gap: 8px;
+                padding: 8px 10px;
+                padding-bottom: max(8px, env(safe-area-inset-bottom, 8px));
                 background: var(--bg-secondary);
                 backdrop-filter: blur(16px);
                 -webkit-backdrop-filter: blur(16px);
                 border-top: 1px solid var(--border-color);
+                overflow: hidden !important;
             }
 
             .mobile-word-badge {
-                margin-left: auto;
                 flex: 0 0 auto;
                 font-family: 'Outfit', sans-serif;
-                font-size: 0.74rem;
+                font-size: 0.72rem;
                 font-weight: 600;
                 color: var(--text-secondary);
                 background: var(--bg-tertiary);
                 border: 1px solid var(--border-color);
-                padding: 4px 10px;
+                padding: 3px 9px;
                 border-radius: 20px;
-                display: flex;
+                display: inline-flex;
                 align-items: center;
                 white-space: nowrap;
             }
@@ -3877,49 +4040,20 @@
             </section>
         </div>
 
-        <!-- Mobile AI Writing & Quick Action Toolbar -->
-        <div class="mobile-format-toolbar" id="mobileFormatToolbar" role="toolbar" aria-label="Mobile AI Writing & Quick Action Bar">
-            <button type="button" class="format-btn format-ai-primary-btn" id="mobileSelectAllBtn" aria-label="Select All Text" style="color: var(--accent-color); font-weight: 700; background: var(--accent-glow); border-color: rgba(226, 184, 116, 0.45);">
-                <i class="ti ti-select" aria-hidden="true"></i> <span>Select All</span>
+        <!-- Mobile 4-Button Bottom Dock (Zero Horizontal Scroll) -->
+        <div class="mobile-format-toolbar" id="mobileFormatToolbar" role="toolbar" aria-label="Mobile Quick Action Bar">
+            <button type="button" class="format-btn" id="mobilePasteBtn" aria-label="Paste from Clipboard">
+                <i class="ti ti-clipboard" aria-hidden="true"></i> <span>Paste</span>
             </button>
-            <button type="button" class="format-btn format-ai-primary-btn" data-ai-action="rephrase" aria-label="Polish & Rephrase" style="color: var(--accent-color); font-weight: 700; background: var(--accent-glow); border-color: rgba(226, 184, 116, 0.45);">
-                <i class="ti ti-refresh" aria-hidden="true"></i> <span>Polish & Rewrite</span>
+            <button type="button" class="format-btn mobile-dock-ai" id="mobileAiSheetBtn" aria-label="Open AI Actions">
+                <i class="ti ti-sparkles" aria-hidden="true"></i> <span>AI</span>
             </button>
-            <button type="button" class="format-btn" data-ai-action="tone-professional" aria-label="Professional Tone">
-                <i class="ti ti-briefcase" aria-hidden="true"></i> <span>Pro Tone</span>
+            <button type="button" class="format-btn" id="mobileFormatSheetBtn" aria-label="Format and Change Case">
+                <i class="ti ti-letter-case" aria-hidden="true"></i> <span>Format</span>
             </button>
-            <button type="button" class="format-btn" data-ai-action="tone-casual" aria-label="Casual Tone">
-                <i class="ti ti-coffee" aria-hidden="true"></i> <span>Casual Tone</span>
+            <button type="button" class="format-btn" id="mobileCopyBtn" aria-label="Copy Text">
+                <i class="ti ti-copy" aria-hidden="true"></i> <span>Copy</span>
             </button>
-            <button type="button" class="format-btn" data-ai-action="grammar" aria-label="Proofread & Fix Grammar">
-                <i class="ti ti-checks" aria-hidden="true"></i> <span>Proofread</span>
-            </button>
-            <button type="button" class="format-btn" data-ai-action="continue" aria-label="Continue Writing with AI">
-                <i class="ti ti-pencil" aria-hidden="true"></i> <span>Continue</span>
-            </button>
-            <button type="button" class="format-btn" data-ai-action="agent-prompt" aria-label="Agent Prompt">
-                <i class="ti ti-terminal-2" aria-hidden="true"></i> <span>Agent Prompt</span>
-            </button>
-            <button type="button" class="format-btn" data-ai-action="perfect-prompt" aria-label="5-Part Master Prompt">
-                <i class="ti ti-wand" aria-hidden="true"></i> <span>Master Prompt</span>
-            </button>
-            <button type="button" class="format-btn" data-ai-action="counter-prompt" aria-label="Agent Counter-Prompt">
-                <i class="ti ti-robot" aria-hidden="true"></i> <span>Counter-Prompt</span>
-            </button>
-            <button type="button" class="format-btn" data-ai-action="explain" aria-label="Explain Concept">
-                <i class="ti ti-info-circle" aria-hidden="true"></i> <span>Explain</span>
-            </button>
-            <button type="button" class="format-btn" id="mobileClearCanvasBtn" aria-label="Clear Canvas" style="color: var(--text-secondary);">
-                <i class="ti ti-eraser" aria-hidden="true"></i> <span>Clear</span>
-            </button>
-            <button type="button" class="format-btn" data-format="bold" aria-label="Bold"><i class="ti ti-bold" aria-hidden="true"></i></button>
-            <button type="button" class="format-btn" data-format="h1" aria-label="Heading 1">H1</button>
-            <button type="button" class="format-btn" data-format="list" aria-label="Bullet List"><i class="ti ti-list" aria-hidden="true"></i></button>
-            <button type="button" class="format-btn" data-case="lower" aria-label="Convert to lowercase" title="lowercase">aa</button>
-            <button type="button" class="format-btn" data-case="upper" aria-label="Convert to UPPERCASE" title="UPPERCASE">AA</button>
-            <button type="button" class="format-btn" data-case="title" aria-label="Convert to Title Case" title="Title Case">Aa</button>
-            <button type="button" class="format-btn" data-case="sentence" aria-label="Convert to Sentence case" title="Sentence case">Sent.</button>
-            <span class="mobile-word-badge" id="mobileWordBadge">0 words</span>
         </div>
 
         <!-- Footer -->
@@ -4243,6 +4377,65 @@
             <button class="sheet-item-btn" id="sheetImportBtn"><i class="ti ti-file-upload" aria-hidden="true"></i> <span>Import</span></button>
             <button class="sheet-item-btn" id="sheetSettingsToggle"><i class="ti ti-settings" aria-hidden="true"></i> <span>Settings</span></button>
             <button class="sheet-item-btn" id="sheetInstallBtn" style="display: none;"><i class="ti ti-device-mobile-down" aria-hidden="true"></i> <span>Install App</span></button>
+        </div>
+    </div>
+
+    <!-- Mobile AI Actions Bottom Sheet (Vertical, Zero Horizontal Scroll) -->
+    <div class="mobile-action-sheet" id="mobileAiSheet" role="dialog" aria-modal="true" aria-label="Mobile AI Actions">
+        <div class="sheet-handle" aria-hidden="true"></div>
+        <div class="sheet-header">
+            <div style="display:flex; align-items:center; gap:8px;">
+                <h3 style="margin:0;">AI Actions</h3>
+                <span class="mobile-word-badge" id="mobileWordBadge">0 words</span>
+            </div>
+            <button class="sheet-close-btn" id="closeMobileAiSheet" aria-label="Close AI Actions"><i class="ti ti-x" aria-hidden="true"></i></button>
+        </div>
+        <div class="mobile-sheet-section-title">Rewrite &amp; Polish</div>
+        <div class="mobile-ai-grid">
+            <button type="button" class="mobile-sheet-btn accent" data-ai-action="rephrase"><i class="ti ti-refresh" aria-hidden="true"></i> <span>Polish &amp; Rewrite</span></button>
+            <button type="button" class="mobile-sheet-btn" data-ai-action="grammar"><i class="ti ti-checks" aria-hidden="true"></i> <span>Proofread</span></button>
+            <button type="button" class="mobile-sheet-btn" data-ai-action="tone-professional"><i class="ti ti-briefcase" aria-hidden="true"></i> <span>Pro Tone</span></button>
+            <button type="button" class="mobile-sheet-btn" data-ai-action="tone-casual"><i class="ti ti-coffee" aria-hidden="true"></i> <span>Casual Tone</span></button>
+            <button type="button" class="mobile-sheet-btn" data-ai-action="concise"><i class="ti ti-scissors" aria-hidden="true"></i> <span>Make Shorter</span></button>
+            <button type="button" class="mobile-sheet-btn" data-ai-action="continue"><i class="ti ti-pencil" aria-hidden="true"></i> <span>Continue</span></button>
+        </div>
+        <div class="mobile-sheet-section-title">Prompts &amp; Help</div>
+        <div class="mobile-ai-grid">
+            <button type="button" class="mobile-sheet-btn accent" data-ai-action="agent-prompt"><i class="ti ti-terminal-2" aria-hidden="true"></i> <span>Agent Prompt</span></button>
+            <button type="button" class="mobile-sheet-btn accent" data-ai-action="perfect-prompt"><i class="ti ti-wand" aria-hidden="true"></i> <span>Master Prompt</span></button>
+            <button type="button" class="mobile-sheet-btn" data-ai-action="counter-prompt"><i class="ti ti-robot" aria-hidden="true"></i> <span>Counter-Prompt</span></button>
+            <button type="button" class="mobile-sheet-btn" data-ai-action="explain"><i class="ti ti-info-circle" aria-hidden="true"></i> <span>Explain</span></button>
+        </div>
+        <div class="mobile-sheet-custom-row">
+            <input type="text" id="mobileCustomAiInput" placeholder="Custom AI instruction..." aria-label="Custom AI instruction">
+            <button type="button" class="btn btn-primary" id="mobileCustomAiSubmitBtn" style="min-height:44px; padding:0 16px; flex-shrink:0;">Run</button>
+        </div>
+    </div>
+
+    <!-- Mobile Format & Change Case Bottom Sheet (Vertical, Zero Horizontal Scroll) -->
+    <div class="mobile-action-sheet" id="mobileFormatSheet" role="dialog" aria-modal="true" aria-label="Format and Change Case">
+        <div class="sheet-handle" aria-hidden="true"></div>
+        <div class="sheet-header">
+            <h3 style="margin:0;">Format &amp; Change Case</h3>
+            <button class="sheet-close-btn" id="closeMobileFormatSheet" aria-label="Close Format Sheet"><i class="ti ti-x" aria-hidden="true"></i></button>
+        </div>
+        <div class="mobile-sheet-section-title">Change Case (Instant Offline)</div>
+        <div class="mobile-case-grid">
+            <button type="button" class="mobile-sheet-btn" data-case="lower"><i class="ti ti-letter-case-lower" aria-hidden="true"></i> <span>lowercase</span></button>
+            <button type="button" class="mobile-sheet-btn" data-case="upper"><i class="ti ti-letter-case-upper" aria-hidden="true"></i> <span>UPPERCASE</span></button>
+            <button type="button" class="mobile-sheet-btn" data-case="title"><i class="ti ti-letter-case" aria-hidden="true"></i> <span>Title Case</span></button>
+            <button type="button" class="mobile-sheet-btn" data-case="sentence"><i class="ti ti-typography" aria-hidden="true"></i> <span>Sentence case</span></button>
+        </div>
+        <div class="mobile-sheet-section-title">Formatting &amp; Edit</div>
+        <div class="mobile-format-grid">
+            <button type="button" class="mobile-sheet-btn center" data-format="bold" aria-label="Bold"><i class="ti ti-bold" aria-hidden="true"></i><span>Bold</span></button>
+            <button type="button" class="mobile-sheet-btn center" data-format="italic" aria-label="Italic"><i class="ti ti-italic" aria-hidden="true"></i><span>Italic</span></button>
+            <button type="button" class="mobile-sheet-btn center" data-format="h1" aria-label="Heading 1"><b style="font-size:0.95rem;">H1</b><span>Heading</span></button>
+            <button type="button" class="mobile-sheet-btn center" data-format="list" aria-label="Bullet List"><i class="ti ti-list" aria-hidden="true"></i><span>List</span></button>
+            <button type="button" class="mobile-sheet-btn center" id="mobileSelectAllBtn" aria-label="Select All"><i class="ti ti-select" aria-hidden="true"></i><span>Select All</span></button>
+            <button type="button" class="mobile-sheet-btn center" id="mobileFormatUndoBtn" aria-label="Undo"><i class="ti ti-arrow-back-up" aria-hidden="true"></i><span>Undo</span></button>
+            <button type="button" class="mobile-sheet-btn center" id="mobileFormatRedoBtn" aria-label="Redo"><i class="ti ti-arrow-forward-up" aria-hidden="true"></i><span>Redo</span></button>
+            <button type="button" class="mobile-sheet-btn center danger" id="mobileClearCanvasBtn" aria-label="Clear Text"><i class="ti ti-eraser" aria-hidden="true"></i><span>Clear</span></button>
         </div>
     </div>
 
@@ -6470,8 +6663,15 @@ Do not wrap the JSON output in markdown formatting (do not include \`\`\`json or
             e.preventDefault();
         });
 
-        // Custom Right Click Event on Editor Textarea
+        // Custom Right Click Event on Editor Textarea (Desktop Only — preserve native long-press Paste on mobile)
         editorTextarea.addEventListener('contextmenu', (e) => {
+            const isTouchOrMobile = (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) || window.innerWidth <= 768;
+            if (isTouchOrMobile) {
+                return;
+            }
+            if (editorTextarea.selectionStart === editorTextarea.selectionEnd && !editorTextarea.value.trim()) {
+                return; // Allow native right-click Paste in an empty editor
+            }
             e.preventDefault();
             
             if (savedEditorRightClickRange && editorTextarea.selectionStart === editorTextarea.selectionEnd) {
@@ -6650,7 +6850,9 @@ Do not wrap the JSON output in markdown formatting (do not include \`\`\`json or
             if (window.innerWidth <= 768) {
                 const sidebarOpen = sidebar && !sidebar.classList.contains('hidden');
                 const aiOpen = aiDrawer && !aiDrawer.classList.contains('hidden');
-                const sheetOpen = mobileActionsSheet && mobileActionsSheet.classList.contains('active');
+                const sheetOpen = (mobileActionsSheet && mobileActionsSheet.classList.contains('active')) ||
+                                  (mobileAiSheet && mobileAiSheet.classList.contains('active')) ||
+                                  (mobileFormatSheet && mobileFormatSheet.classList.contains('active'));
                 if (sidebarOpen || aiOpen || sheetOpen) {
                     if (mobileBackdrop) mobileBackdrop.classList.add('active');
                 } else {
@@ -6666,6 +6868,8 @@ Do not wrap the JSON output in markdown formatting (do not include \`\`\`json or
                 if (sidebar) sidebar.classList.add('hidden');
                 if (aiDrawer) aiDrawer.classList.add('hidden');
                 if (mobileActionsSheet) mobileActionsSheet.classList.remove('active');
+                if (mobileAiSheet) mobileAiSheet.classList.remove('active');
+                if (mobileFormatSheet) mobileFormatSheet.classList.remove('active');
                 if (menuToggle) menuToggle.setAttribute('aria-expanded', 'false');
                 updateBackdropState();
             };
@@ -6904,28 +7108,198 @@ Do not wrap the JSON output in markdown formatting (do not include \`\`\`json or
             });
         });
 
-        // Bind Mobile Format & AI Toolbar Buttons
-        document.querySelectorAll('.mobile-format-toolbar .format-btn').forEach(btn => {
+        // --- Mobile 4-Button Dock, Vertical Sheets & Smart Paste Helpers ---
+        const mobileAiSheet = document.getElementById('mobileAiSheet');
+        const mobileFormatSheet = document.getElementById('mobileFormatSheet');
+        const mobilePasteBtn = document.getElementById('mobilePasteBtn');
+        const mobileAiSheetBtn = document.getElementById('mobileAiSheetBtn');
+        const mobileFormatSheetBtn = document.getElementById('mobileFormatSheetBtn');
+        const mobileCopyBtn = document.getElementById('mobileCopyBtn');
+        const closeMobileAiSheet = document.getElementById('closeMobileAiSheet');
+        const closeMobileFormatSheet = document.getElementById('closeMobileFormatSheet');
+        const mobileCustomAiInput = document.getElementById('mobileCustomAiInput');
+        const mobileCustomAiSubmitBtn = document.getElementById('mobileCustomAiSubmitBtn');
+        const mobileFormatUndoBtn = document.getElementById('mobileFormatUndoBtn');
+        const mobileFormatRedoBtn = document.getElementById('mobileFormatRedoBtn');
+
+        function closeAllMobileSheets() {
+            if (mobileActionsSheet) mobileActionsSheet.classList.remove('active');
+            if (mobileAiSheet) mobileAiSheet.classList.remove('active');
+            if (mobileFormatSheet) mobileFormatSheet.classList.remove('active');
+            updateBackdropState();
+        }
+
+        function openMobileSheet(sheetEl) {
+            closeAllMobileSheets();
+            if (sheetEl) {
+                sheetEl.classList.add('active');
+                updateBackdropState();
+            }
+        }
+
+        function pasteTextIntoEditor(rawText) {
+            const text = typeof rawText === 'string' ? rawText : '';
+            if (!text) return false;
+            if (isActiveDocProtectedGuide()) {
+                createDocument('Untitled Document', text);
+                if (typeof showUndoToast === 'function') {
+                    showUndoToast('Pasted into a new note (Guide stays protected)');
+                }
+                scheduleAgentPasteCheck();
+                return true;
+            }
+            historyRecordState(true);
+            const start = editorTextarea.selectionStart || 0;
+            const end = editorTextarea.selectionEnd || 0;
+            const val = editorTextarea.value;
+            editorTextarea.value = val.substring(0, start) + text + val.substring(end);
+            const nextPos = start + text.length;
+            editorTextarea.focus();
+            editorTextarea.setSelectionRange(nextPos, nextPos);
+            renderEditor();
+            triggerAutosave();
+            playClickSound();
+            scheduleAgentPasteCheck();
+            return true;
+        }
+
+        if (mobilePasteBtn) {
+            mobilePasteBtn.addEventListener('click', async (e) => {
+                e.preventDefault();
+                if (navigator.vibrate) navigator.vibrate(10);
+                if (navigator.clipboard && typeof navigator.clipboard.readText === 'function') {
+                    try {
+                        const clipText = await navigator.clipboard.readText();
+                        if (clipText) {
+                            pasteTextIntoEditor(clipText);
+                            return;
+                        }
+                        if (typeof showUndoToast === 'function') {
+                            showUndoToast('Clipboard is empty');
+                        }
+                        return;
+                    } catch (err) {
+                        // Browser blocked clipboard read — fall through to native long-press paste guidance
+                    }
+                }
+                if (isActiveDocProtectedGuide()) {
+                    createDocument('Untitled Document', '');
+                }
+                if (editorTextarea) {
+                    editorTextarea.focus();
+                }
+                if (typeof showUndoToast === 'function') {
+                    showUndoToast('Tap and hold inside the box to Paste');
+                }
+            });
+        }
+
+        if (mobileCopyBtn) {
+            mobileCopyBtn.addEventListener('click', async (e) => {
+                e.preventDefault();
+                if (!editorTextarea) return;
+                const start = editorTextarea.selectionStart || 0;
+                const end = editorTextarea.selectionEnd || 0;
+                const target = start !== end ? editorTextarea.value.substring(start, end) : editorTextarea.value;
+                if (!target) {
+                    if (typeof showUndoToast === 'function') showUndoToast('Nothing to copy yet');
+                    return;
+                }
+                const ok = await copyTextToClipboard(target);
+                if (ok) {
+                    if (navigator.vibrate) navigator.vibrate(10);
+                    showCopySuccess(mobileCopyBtn, 'Copied!');
+                    if (typeof showUndoToast === 'function') showUndoToast('Copied to clipboard');
+                }
+            });
+        }
+
+        if (mobileAiSheetBtn) {
+            mobileAiSheetBtn.addEventListener('click', (e) => {
+                e.preventDefault();
+                openMobileSheet(mobileAiSheet);
+            });
+        }
+
+        if (mobileFormatSheetBtn) {
+            mobileFormatSheetBtn.addEventListener('click', (e) => {
+                e.preventDefault();
+                openMobileSheet(mobileFormatSheet);
+            });
+        }
+
+        if (closeMobileAiSheet) closeMobileAiSheet.onclick = closeAllMobileSheets;
+        if (closeMobileFormatSheet) closeMobileFormatSheet.onclick = closeAllMobileSheets;
+
+        if (mobileFormatUndoBtn) {
+            mobileFormatUndoBtn.onclick = () => {
+                closeAllMobileSheets();
+                historyUndo();
+            };
+        }
+
+        if (mobileFormatRedoBtn) {
+            mobileFormatRedoBtn.onclick = () => {
+                closeAllMobileSheets();
+                historyRedo();
+            };
+        }
+
+        if (mobileCustomAiSubmitBtn && mobileCustomAiInput) {
+            const runMobileCustom = () => {
+                const instr = (mobileCustomAiInput.value || '').trim();
+                if (!instr) return;
+                mobileCustomAiInput.value = '';
+                closeAllMobileSheets();
+                runUnifiedAIAction('custom', instr);
+            };
+            mobileCustomAiSubmitBtn.onclick = runMobileCustom;
+            mobileCustomAiInput.addEventListener('keydown', (e) => {
+                if (e.key === 'Enter') {
+                    e.preventDefault();
+                    runMobileCustom();
+                }
+            });
+        }
+
+        // Bind Mobile Sheet AI, Case & Format buttons (plus any toolbar data-buttons)
+        document.querySelectorAll('#mobileAiSheet [data-ai-action], #mobileFormatSheet [data-format], #mobileFormatSheet [data-case]').forEach(btn => {
             btn.addEventListener('click', (e) => {
                 e.preventDefault();
+                if (navigator.vibrate) navigator.vibrate(10);
                 const aiAction = btn.getAttribute('data-ai-action');
                 if (aiAction) {
-                    if (navigator.vibrate) navigator.vibrate(10);
+                    closeAllMobileSheets();
                     runUnifiedAIAction(aiAction);
                     return;
                 }
                 const format = btn.getAttribute('data-format');
                 if (format) {
+                    closeAllMobileSheets();
                     applyMarkdownFormat(format);
                     return;
                 }
                 const caseMode = btn.getAttribute('data-case');
                 if (caseMode) {
-                    if (navigator.vibrate) navigator.vibrate(10);
+                    closeAllMobileSheets();
                     applyCaseTransform(caseMode);
                 }
             });
         });
+
+        // Sync mobile viewport height with on-screen keyboard via visualViewport
+        function syncMobileViewportHeight() {
+            if (window.innerWidth <= 768 && window.visualViewport) {
+                document.documentElement.style.setProperty('--mobile-vh', Math.round(window.visualViewport.height) + 'px');
+            } else {
+                document.documentElement.style.removeProperty('--mobile-vh');
+            }
+        }
+        if (window.visualViewport) {
+            window.visualViewport.addEventListener('resize', syncMobileViewportHeight);
+            syncMobileViewportHeight();
+        }
+        window.addEventListener('resize', syncMobileViewportHeight);
 
         // --- Offline Change Case Transformer & Dropdown Controller ---
         const TITLE_CASE_MINOR_WORDS = new Set([
@@ -7240,14 +7614,18 @@ Do not wrap the JSON output in markdown formatting (do not include \`\`\`json or
         }
 
         function selectAllEditorText() {
+            closeAllMobileSheets();
             if (!editorTextarea) return;
+            const len = editorTextarea.value.length;
+            if (len === 0) {
+                if (typeof showUndoToast === 'function') showUndoToast('Editor is empty.');
+                return;
+            }
             editorTextarea.focus();
-            editorTextarea.setSelectionRange(0, editorTextarea.value.length);
-            checkSelection();
+            editorTextarea.setSelectionRange(0, len);
+            if (typeof checkSelection === 'function') checkSelection();
             if (navigator.vibrate) navigator.vibrate(15);
-            if (typeof announceA11y === 'function') announceA11y(`All text selected (${editorTextarea.value.length} characters)`);
-            if (mobileActionsSheet) mobileActionsSheet.classList.remove('active');
-            if (typeof updateBackdropState === 'function') updateBackdropState();
+            if (typeof announceA11y === 'function') announceA11y(`All text selected (${len} characters)`);
         }
 
         const mobileSelectAllBtn = document.getElementById('mobileSelectAllBtn');
@@ -7258,6 +7636,7 @@ Do not wrap the JSON output in markdown formatting (do not include \`\`\`json or
         const mobileClearCanvasBtn = document.getElementById('mobileClearCanvasBtn');
         if (mobileClearCanvasBtn) {
             mobileClearCanvasBtn.onclick = () => {
+                closeAllMobileSheets();
                 if (isActiveDocProtectedGuide()) {
                     if (typeof showUndoToast === 'function') showUndoToast('Guide is protected — click + New to start writing.');
                     return;
@@ -8322,6 +8701,12 @@ Do not wrap the JSON output in markdown formatting (do not include \`\`\`json or
                 if (mobileActionsSheet && mobileActionsSheet.classList.contains('active')) {
                     mobileActionsSheet.classList.remove('active');
                 }
+                if (typeof mobileAiSheet !== 'undefined' && mobileAiSheet && mobileAiSheet.classList.contains('active')) {
+                    mobileAiSheet.classList.remove('active');
+                }
+                if (typeof mobileFormatSheet !== 'undefined' && mobileFormatSheet && mobileFormatSheet.classList.contains('active')) {
+                    mobileFormatSheet.classList.remove('active');
+                }
                 if (aiDrawer && !aiDrawer.classList.contains('hidden')) {
                     aiDrawer.classList.add('hidden');
                     if (typeof updateUIState === 'function') updateUIState();
@@ -8356,7 +8741,7 @@ Do not wrap the JSON output in markdown formatting (do not include \`\`\`json or
         // Register Service Worker with instant update check
         if ('serviceWorker' in navigator) {
             window.addEventListener('load', () => {
-                navigator.serviceWorker.register('./sw.js?v=2.8.18', { updateViaCache: 'none' })
+                navigator.serviceWorker.register('./sw.js?v=2.8.19', { updateViaCache: 'none' })
                     .then((reg) => {
                         console.log('[ZenWrite PWA] Service Worker registered with scope:', reg.scope);
                         reg.update(); // Check for fresh worker immediately
@@ -8966,14 +9351,9 @@ Do not wrap the JSON output in markdown formatting (do not include \`\`\`json or
             if (promptStudioGenBtn) promptStudioGenBtn.click();
         }
 
-        // Smart Paste Listener for AI Agent Output Detection (Debounced & Non-Blocking)
+        // Smart Paste Listener for AI Agent Output Detection + Protected Guide Auto-New-Note
         let pasteClassifyTimer = null;
-        editorTextarea.addEventListener('paste', (e) => {
-            if (isActiveDocProtectedGuide()) {
-                e.preventDefault();
-                if (typeof showUndoToast === 'function') showUndoToast('Guide is protected — click + New to start writing.');
-                return;
-            }
+        function scheduleAgentPasteCheck() {
             if (pasteClassifyTimer) clearTimeout(pasteClassifyTimer);
             pasteClassifyTimer = setTimeout(() => {
                 const val = editorTextarea.value;
@@ -8985,6 +9365,23 @@ Do not wrap the JSON output in markdown formatting (do not include \`\`\`json or
                     }
                 }
             }, 100);
+        }
+
+        editorTextarea.addEventListener('paste', (e) => {
+            if (isActiveDocProtectedGuide()) {
+                e.preventDefault();
+                const cd = e.clipboardData || window.clipboardData;
+                const pasted = cd ? (cd.getData('text/plain') || cd.getData('text') || '') : '';
+                if (pasted) {
+                    pasteTextIntoEditor(pasted);
+                } else {
+                    createDocument('Untitled Document', '');
+                    if (editorTextarea) editorTextarea.focus();
+                    if (typeof showUndoToast === 'function') showUndoToast('New note opened — paste again.');
+                }
+                return;
+            }
+            scheduleAgentPasteCheck();
         });
 
         // Banner & Selection Pill Counter-Prompt Handlers
