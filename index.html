@@ -9270,7 +9270,7 @@ Do not wrap the JSON output in markdown formatting (do not include \`\`\`json or
         // Register Service Worker with instant update check
         if ('serviceWorker' in navigator) {
             window.addEventListener('load', () => {
-                navigator.serviceWorker.register('./sw.js?v=2.8.26', { updateViaCache: 'none' })
+                navigator.serviceWorker.register('./sw.js?v=2.8.27', { updateViaCache: 'none' })
                     .then((reg) => {
                         console.log('[ZenWrite PWA] Service Worker registered with scope:', reg.scope);
                         reg.update(); // Check for fresh worker immediately
@@ -10180,7 +10180,7 @@ Do not wrap the JSON output in markdown formatting (do not include \`\`\`json or
                 if (window.innerWidth > 768 || ptrRefreshing) return true;
                 if (activeModalEl && activeModalEl.style.display !== 'none') return true;
                 if (sidebar && !sidebar.classList.contains('hidden')) return true;
-                if ((aiDrawer && !aiDrawer.classList.contains('hidden')) || (proofreaderDrawer && !proofreaderDrawer.classList.contains('hidden'))) return true;
+                if (aiDrawer && !aiDrawer.classList.contains('hidden')) return true;
                 if (document.querySelector('.mobile-action-sheet.active')) return true;
                 return false;
             }
@@ -10315,7 +10315,7 @@ Do not wrap the JSON output in markdown formatting (do not include \`\`\`json or
                     return;
                 }
                 const scroller = getActiveMobileScrollContainer();
-                if (!scroller || scroller.scrollTop > 0) {
+                if (!scroller || scroller.scrollTop > 1) {
                     ptrTracking = false;
                     return;
                 }
@@ -10333,7 +10333,7 @@ Do not wrap the JSON output in markdown formatting (do not include \`\`\`json or
                     return;
                 }
                 const scroller = getActiveMobileScrollContainer();
-                if (!ptrPulling && (!scroller || scroller.scrollTop > 0)) {
+                if (!ptrPulling && (!scroller || scroller.scrollTop > 1)) {
                     ptrTracking = false;
                     return;
                 }

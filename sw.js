@@ -1,5 +1,5 @@
 // ZenWrite Progressive Web App (PWA) Service Worker
-const CACHE_NAME = "zenwrite-cache-v2.8.26";
+const CACHE_NAME = "zenwrite-cache-v2.8.27";
 const STATIC_ASSETS = [
     "./",
     "./index.html",
@@ -15,7 +15,7 @@ const STATIC_ASSETS = [
 self.addEventListener("install", (event) => {
     event.waitUntil(
         caches.open(CACHE_NAME).then((cache) => {
-            console.log("[ZenWrite SW] Pre-caching offline app shell v2.8.26");
+            console.log("[ZenWrite SW] Pre-caching offline app shell v2.8.27");
             const shellRequests = STATIC_ASSETS.map((asset) => {
                 if (asset === "./" || asset === "./index.html") {
                     return new Request(asset, { cache: "reload" });
