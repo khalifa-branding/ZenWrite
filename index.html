@@ -1953,7 +1953,7 @@
             bottom: 0;
             background-color: rgba(0, 0, 0, 0.4);
             backdrop-filter: blur(4px);
-            z-index: 200;
+            z-index: 350;
             display: none;
             align-items: center;
             justify-content: center;
@@ -3049,14 +3049,17 @@
             padding: 4px 6px;
             align-items: center;
             justify-content: center;
-            flex-wrap: wrap;
-            gap: 4px;
-            z-index: 220;
+            flex-wrap: nowrap;
+            white-space: nowrap;
+            border-radius: 999px;
+            gap: 3px;
+            padding: 4px 5px;
+            z-index: 180;
             opacity: 0;
             pointer-events: none;
             transition: transform 0.22s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.18s ease;
-            max-width: calc(100vw - 20px);
-            overflow: visible;
+            max-width: calc(100vw - 16px);
+            overflow: hidden;
         }
 
         .mobile-selection-pill::-webkit-scrollbar {
@@ -3074,19 +3077,19 @@
             flex: 0 0 auto;
             flex-shrink: 0;
             white-space: nowrap;
-            min-height: 40px;
-            min-width: 40px;
-            padding: 6px 12px;
-            border-radius: 22px;
+            min-height: 36px;
+            min-width: 34px;
+            padding: 0 9px;
+            border-radius: 999px;
             border: none;
             background: transparent;
             color: var(--text-primary);
             font-family: 'Outfit', sans-serif;
-            font-size: 0.82rem;
+            font-size: 0.78rem;
             font-weight: 600;
             display: inline-flex;
             align-items: center;
-            gap: 6px;
+            gap: 4px;
             cursor: pointer;
             transition: all 0.15s ease;
             touch-action: manipulation;
@@ -3616,6 +3619,30 @@
                 max-height: calc(50dvh - 40px);
             }
 
+            .diff-modal .modal-footer {
+                display: grid !important;
+                grid-template-columns: 1fr 1fr;
+                gap: 8px;
+            }
+
+            .diff-modal #acceptDiffBtn {
+                grid-column: 1 / -1;
+                order: -1;
+                width: 100%;
+                justify-content: center;
+                min-height: 44px;
+            }
+
+            .diff-modal #copyDiffBtn,
+            .diff-modal #rejectDiffBtn {
+                width: 100%;
+                justify-content: center;
+                min-height: 42px;
+                white-space: nowrap;
+                font-size: 0.84rem;
+                padding: 8px 10px;
+            }
+
             .pane-resizer {
                 display: none !important;
             }
@@ -4075,25 +4102,19 @@
             </div>
         </footer>
 
-        <!-- Floating Mobile Selection Action Pill -->
+        <!-- Floating Mobile Selection Action Pill (Compact Single-Row) -->
         <div class="mobile-selection-pill" id="mobileSelectionPill" role="toolbar" aria-label="Selection Actions">
-            <button type="button" class="pill-action-btn primary" id="pillPolishBtn" aria-label="Polish Selected Text" style="background: var(--accent-color); color: var(--accent-text); font-weight: 700;">
+            <button type="button" class="pill-action-btn primary" id="pillPolishBtn" aria-label="Polish Selected Text">
                 <i class="ti ti-refresh" aria-hidden="true"></i> <span>Polish</span>
             </button>
             <button type="button" class="pill-action-btn" id="pillCopyBtn" aria-label="Copy Selected Text">
                 <i class="ti ti-copy" aria-hidden="true"></i> <span>Copy</span>
             </button>
-            <button type="button" class="pill-action-btn" id="pillAiBtn" aria-label="AI Writing Actions on Selection">
-                <i class="ti ti-sparkles" aria-hidden="true"></i> <span>AI Menu</span>
-            </button>
-            <button type="button" class="pill-action-btn" id="pillCounterPromptBtn" aria-label="Agent Counter-Prompt" title="Generate Counter-Prompt for AI Agent">
-                <i class="ti ti-robot" aria-hidden="true"></i> <span>Counter-Prompt</span>
+            <button type="button" class="pill-action-btn" id="pillAiBtn" aria-label="AI Actions on Selection">
+                <i class="ti ti-sparkles" aria-hidden="true"></i> <span>AI</span>
             </button>
             <button type="button" class="pill-action-btn" id="pillCutBtn" aria-label="Cut Selected Text">
                 <i class="ti ti-cut" aria-hidden="true"></i> <span>Cut</span>
-            </button>
-            <button type="button" class="pill-action-btn danger" id="pillDeleteBtn" aria-label="Delete Selected Text">
-                <i class="ti ti-trash" aria-hidden="true"></i> <span>Delete</span>
             </button>
             <button type="button" class="pill-action-btn" id="pillDeselectBtn" aria-label="Deselect Text" title="Deselect">
                 <i class="ti ti-x" aria-hidden="true"></i>
@@ -4557,6 +4578,9 @@
                 lastFocusedBeforeModal = document.activeElement;
             }
             activeModalEl = modalEl;
+            if (typeof mobileSelectionPill !== 'undefined' && mobileSelectionPill) {
+                mobileSelectionPill.classList.remove('active');
+            }
             modalEl.style.display = 'flex';
             const focusTarget = initialFocusEl || getModalFocusableElements(modalEl)[0];
             if (focusTarget && typeof focusTarget.focus === 'function') {
@@ -5241,6 +5265,10 @@ Works natively across **Antigravity**, **WhatsApp Desktop**, **Microsoft Teams**
                 themeIcon.className = 'ti ti-sun';
                 themeToggle.classList.remove('active');
                 themeToggle.setAttribute('aria-pressed', 'false');
+            }
+            const themeColorMeta = document.querySelector('meta[name="theme-color"]');
+            if (themeColorMeta) {
+                themeColorMeta.setAttribute('content', theme === 'dark' ? '#111315' : '#FAF8F5');
             }
 
             // Sound Icon
@@ -7131,6 +7159,9 @@ Do not wrap the JSON output in markdown formatting (do not include \`\`\`json or
 
         function openMobileSheet(sheetEl) {
             closeAllMobileSheets();
+            if (typeof mobileSelectionPill !== 'undefined' && mobileSelectionPill) {
+                mobileSelectionPill.classList.remove('active');
+            }
             if (sheetEl) {
                 sheetEl.classList.add('active');
                 updateBackdropState();
@@ -7696,7 +7727,12 @@ Do not wrap the JSON output in markdown formatting (do not include \`\`\`json or
         if (pillAiBtn) {
             pillAiBtn.onclick = (e) => {
                 e.stopPropagation();
-                if (aiDrawer) {
+                if (typeof mobileSelectionPill !== 'undefined' && mobileSelectionPill) {
+                    mobileSelectionPill.classList.remove('active');
+                }
+                if (window.innerWidth <= 768 && typeof openMobileSheet === 'function' && mobileAiSheet) {
+                    openMobileSheet(mobileAiSheet);
+                } else if (aiDrawer) {
                     aiDrawer.classList.remove('hidden');
                     if (typeof setAiDrawerTab === 'function') setAiDrawerTab('assist');
                     if (typeof updateBackdropState === 'function') updateBackdropState();
@@ -8389,6 +8425,9 @@ Do not wrap the JSON output in markdown formatting (do not include \`\`\`json or
                 editorAiMenu.classList.remove('show');
                 editorAiBtn.setAttribute('aria-expanded', 'false');
             }
+            if (typeof mobileSelectionPill !== 'undefined' && mobileSelectionPill) {
+                mobileSelectionPill.classList.remove('active');
+            }
 
             if (isActiveDocProtectedGuide() && action !== 'explain' && action !== 'counter-prompt') {
                 if (typeof showUndoToast === 'function') {
@@ -8741,7 +8780,7 @@ Do not wrap the JSON output in markdown formatting (do not include \`\`\`json or
         // Register Service Worker with instant update check
         if ('serviceWorker' in navigator) {
             window.addEventListener('load', () => {
-                navigator.serviceWorker.register('./sw.js?v=2.8.19', { updateViaCache: 'none' })
+                navigator.serviceWorker.register('./sw.js?v=2.8.20', { updateViaCache: 'none' })
                     .then((reg) => {
                         console.log('[ZenWrite PWA] Service Worker registered with scope:', reg.scope);
                         reg.update(); // Check for fresh worker immediately
