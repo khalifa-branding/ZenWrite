@@ -1,5 +1,5 @@
 // ZenWrite Web Editor Progressive Web App (PWA) Service Worker
-const CACHE_NAME = "zenwrite-editor-cache-v2.8.25";
+const CACHE_NAME = "zenwrite-editor-cache-v2.8.26";
 const STATIC_ASSETS = [
     "./",
     "./editor.html",
@@ -15,8 +15,14 @@ const STATIC_ASSETS = [
 self.addEventListener("install", (event) => {
     event.waitUntil(
         caches.open(CACHE_NAME).then((cache) => {
-            console.log("[ZenWrite Editor SW] Pre-caching offline app shell v2.8.25");
-            return cache.addAll(STATIC_ASSETS).catch((err) => {
+            console.log("[ZenWrite Editor SW] Pre-caching offline app shell v2.8.26");
+            const shellRequests = STATIC_ASSETS.map((asset) => {
+                if (asset === "./" || asset === "./editor.html") {
+                    return new Request(asset, { cache: "reload" });
+                }
+                return asset;
+            });
+            return cache.addAll(shellRequests).catch((err) => {
                 console.warn("[ZenWrite SW] Pre-cache warning:", err);
             });
         })
@@ -59,7 +65,7 @@ self.addEventListener("fetch", (event) => {
     if (isHtmlNavigation) {
         // Network-First: Always deliver freshest content when online, fallback to cache when offline
         event.respondWith(
-            fetch(event.request)
+            fetch(event.request, { cache: "no-cache" })
                 .then((networkResponse) => {
                     if (networkResponse && networkResponse.status === 200) {
                         const responseClone = networkResponse.clone();

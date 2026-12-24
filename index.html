@@ -2717,10 +2717,18 @@
 
         .context-item:hover,
         .context-item:focus-visible,
+        .context-item.focused,
         .context-item.accent-item:hover,
-        .context-item.accent-item:focus-visible {
+        .context-item.accent-item:focus-visible,
+        .context-item.accent-item.focused {
             background-color: var(--accent-color);
-            color: var(--accent-text);
+            color: var(--accent-text) !important;
+        }
+
+        .context-item:hover i,
+        .context-item:focus-visible i,
+        .context-item.focused i {
+            color: inherit;
         }
 
         .context-item i {
@@ -9262,7 +9270,7 @@ Do not wrap the JSON output in markdown formatting (do not include \`\`\`json or
         // Register Service Worker with instant update check
         if ('serviceWorker' in navigator) {
             window.addEventListener('load', () => {
-                navigator.serviceWorker.register('./sw.js?v=2.8.25', { updateViaCache: 'none' })
+                navigator.serviceWorker.register('./sw.js?v=2.8.26', { updateViaCache: 'none' })
                     .then((reg) => {
                         console.log('[ZenWrite PWA] Service Worker registered with scope:', reg.scope);
                         reg.update(); // Check for fresh worker immediately
