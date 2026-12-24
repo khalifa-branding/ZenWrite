@@ -1,8 +1,8 @@
 {
-  "version": "2.8.11",
+  "version": "2.8.12",
   "releasedAt": "2026-12-24",
-  "notes": "Capped background diagnostic logs in %TEMP% to 256 KB so they never grow unbounded on disk.",
+  "notes": "Added Saved Custom Commands (shortcut S + star quick-save + Settings manager) alongside Make it shorter / Make it longer.",
   "exeUrl": "https://raw.githubusercontent.com/khalifa-branding/ZenWrite/main/desktop-assistant/ZenWriteQuickAssist.exe",
   "zipUrl": "https://github.com/khalifa-branding/ZenWrite/raw/main/ZenWrite-QuickAssist-Windows.zip",
-  "sha256": "4b6898dbfd35e11e4d7095351028313706c586b5bba193e8beff59fab17dd32c"
+  "sha256": "a8dccd0c59a2e3e6aca15b63052bafa373b31912d5b97e0c8c4688cdd9f621e0"
 }

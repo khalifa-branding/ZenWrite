@@ -2009,6 +2009,120 @@
             gap: 16px;
         }
 
+        #settingsModal .modal-body {
+            max-height: 68vh;
+            overflow-y: auto;
+            padding-right: 4px;
+        }
+
+        .saved-cmd-header-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+        }
+
+        .saved-cmd-link {
+            background: none;
+            border: none;
+            color: var(--accent-color);
+            font-size: 0.72rem;
+            font-weight: 600;
+            cursor: pointer;
+            padding: 2px 4px;
+            border-radius: 4px;
+            font-family: inherit;
+        }
+
+        .saved-cmd-link:hover {
+            background: var(--bg-tertiary);
+        }
+
+        .saved-cmd-section {
+            border-top: 1px solid var(--border-color);
+            padding-top: 14px;
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+        }
+
+        .saved-cmd-list {
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+        }
+
+        .saved-cmd-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            background: var(--bg-primary);
+            border: 1px solid var(--border-color);
+            border-radius: 8px;
+            padding: 7px 10px;
+        }
+
+        .saved-cmd-meta {
+            min-width: 0;
+            flex: 1 1 auto;
+        }
+
+        .saved-cmd-label {
+            font-size: 0.84rem;
+            font-weight: 600;
+            color: var(--text-primary);
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        .saved-cmd-prompt {
+            font-size: 0.74rem;
+            color: var(--text-secondary);
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        .saved-cmd-del {
+            background: none;
+            border: none;
+            color: var(--text-secondary);
+            cursor: pointer;
+            padding: 4px 6px;
+            border-radius: 6px;
+            font-size: 1rem;
+            flex-shrink: 0;
+        }
+
+        .saved-cmd-del:hover {
+            color: #EF4444;
+            background: var(--bg-tertiary);
+        }
+
+        .saved-cmd-form {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+        }
+
+        .saved-cmd-form-row {
+            display: flex;
+            gap: 8px;
+        }
+
+        .saved-cmd-form-row .form-input {
+            flex: 1 1 auto;
+            min-width: 0;
+        }
+
+        .saved-cmd-empty {
+            font-size: 0.78rem;
+            color: var(--text-secondary);
+            padding: 4px 2px;
+        }
+
         .form-group {
             display: flex;
             flex-direction: column;
@@ -3822,8 +3936,8 @@
             <a href="chrome-extension.zip" download class="sidebar-footer-btn" style="text-decoration: none; box-sizing: border-box;" aria-label="Download ZenWrite Chrome Extension">
                 <i class="ti ti-download" aria-hidden="true"></i> Get Extension
             </a>
-            <a href="ZenWrite-QuickAssist-Windows.zip" download class="sidebar-footer-btn" style="text-decoration: none; box-sizing: border-box;" aria-label="Download ZenWrite Quick Assist v2.8.11 for Windows (Alt+Q)" title="ZenWrite Quick Assist v2.8.11 — Floating Wand in WhatsApp Desktop & Antigravity, offline Change Case & Smart Write a reply (R)">
-                <i class="ti ti-brand-windows" aria-hidden="true"></i> Get Windows App <span style="margin-left: auto; font-size: 0.68rem; font-weight: 700; padding: 1px 6px; border-radius: 999px; background: var(--accent-glow); color: var(--accent-color); border: 1px solid var(--accent-color); line-height: 1.3;">v2.8.11</span>
+            <a href="ZenWrite-QuickAssist-Windows.zip" download class="sidebar-footer-btn" style="text-decoration: none; box-sizing: border-box;" aria-label="Download ZenWrite Quick Assist v2.8.12 for Windows (Alt+Q)" title="ZenWrite Quick Assist v2.8.12 — Floating Wand, Saved Custom Commands (S), offline Change Case & Smart Write a reply (R)">
+                <i class="ti ti-brand-windows" aria-hidden="true"></i> Get Windows App <span style="margin-left: auto; font-size: 0.68rem; font-weight: 700; padding: 1px 6px; border-radius: 999px; background: var(--accent-glow); color: var(--accent-color); border: 1px solid var(--accent-color); line-height: 1.3;">v2.8.12</span>
             </a>
         </div>
     </aside>
@@ -3968,10 +4082,10 @@
                                     <i class="ti ti-checks" aria-hidden="true"></i> <span>Correct Grammar & Spelling</span>
                                 </button>
                                 <button class="pane-dropdown-item" data-action="concise" role="menuitem" tabindex="-1">
-                                    <i class="ti ti-scissors" aria-hidden="true"></i> <span>Make Shorter / Direct</span>
+                                    <i class="ti ti-scissors" aria-hidden="true"></i> <span>Make Shorter</span>
                                 </button>
                                 <button class="pane-dropdown-item" data-action="expand" role="menuitem" tabindex="-1">
-                                    <i class="ti ti-arrows-maximize" aria-hidden="true"></i> <span>Elaborate / Expand</span>
+                                    <i class="ti ti-arrows-maximize" aria-hidden="true"></i> <span>Make Longer</span>
                                 </button>
 
                                 <div class="dropdown-divider" role="separator"></div>
@@ -4000,6 +4114,14 @@
 
                                 <div class="dropdown-divider" role="separator"></div>
 
+                                <div class="dropdown-section-title saved-cmd-header-row" role="presentation">
+                                    <span>My Saved Commands</span>
+                                    <button type="button" class="saved-cmd-link" id="manageSavedCmdsBtn">Manage</button>
+                                </div>
+                                <div id="desktopSavedCommandsList"></div>
+
+                                <div class="dropdown-divider" role="separator"></div>
+
                                 <div class="dropdown-section-title" role="presentation">Explain & Custom</div>
                                 <button class="pane-dropdown-item" data-action="explain" role="menuitem" tabindex="-1">
                                     <i class="ti ti-info-circle" aria-hidden="true"></i> <span>Explain Concept</span>
@@ -4007,9 +4129,14 @@
 
                                 <div class="ai-custom-prompt-wrapper" style="padding: 6px 2px 2px;">
                                     <input type="text" class="ai-custom-input" id="anchoredCustomInput" placeholder="Custom AI instruction..." style="font-size: 0.78rem; padding: 6px 8px; width: 100%; box-sizing: border-box;" aria-label="Custom AI prompt input">
-                                    <button class="btn btn-primary" id="anchoredCustomSubmitBtn" style="font-size: 0.75rem; padding: 6px 10px; margin-top: 6px; width: 100%;" aria-label="Run custom instruction">
-                                        <i class="ti ti-sparkles" aria-hidden="true"></i> Run Instruction
-                                    </button>
+                                    <div style="display: flex; gap: 6px; margin-top: 6px;">
+                                        <button type="button" class="btn btn-primary" id="anchoredCustomSubmitBtn" style="font-size: 0.75rem; padding: 6px 10px; flex: 1;" aria-label="Run custom instruction">
+                                            <i class="ti ti-sparkles" aria-hidden="true"></i> Run Instruction
+                                        </button>
+                                        <button type="button" class="btn btn-secondary" id="anchoredCustomSaveBtn" style="font-size: 0.75rem; padding: 6px 9px; flex-shrink: 0;" title="Save as reusable command" aria-label="Save as reusable command">
+                                            <i class="ti ti-star" aria-hidden="true"></i>
+                                        </button>
+                                    </div>
                                 </div>
                             </div>
                         </div>
@@ -4329,6 +4456,20 @@
                         <span class="switch-slider"></span>
                     </label>
                 </div>
+                <div class="saved-cmd-section" id="settingsSavedCommandsSection">
+                    <div class="saved-cmd-header-row">
+                        <span class="settings-toggle-title">My Saved Commands</span>
+                        <span style="font-size: 0.72rem; color: var(--text-secondary);" id="savedCmdCountLabel">0 / 8</span>
+                    </div>
+                    <div class="saved-cmd-list" id="settingsSavedCommandsList"></div>
+                    <div class="saved-cmd-form">
+                        <input type="text" class="form-input" id="newSavedCmdLabel" maxlength="28" placeholder="Name (e.g. Client Reply)" aria-label="Saved command name">
+                        <div class="saved-cmd-form-row">
+                            <input type="text" class="form-input" id="newSavedCmdPrompt" maxlength="280" placeholder="Instruction (e.g. Reply politely in 2 lines)" aria-label="Saved command instruction">
+                            <button type="button" class="btn btn-primary" id="addSavedCmdBtn" style="padding: 8px 14px; flex-shrink: 0;">Add</button>
+                        </div>
+                    </div>
+                </div>
             </div>
             <div class="modal-footer">
                 <button class="btn btn-secondary" id="cancelSettingsBtn" aria-label="Cancel and Close Settings">Cancel</button>
@@ -4391,8 +4532,8 @@
         <button class="context-item" data-action="counter-prompt" role="menuitem" tabindex="-1" style="color: var(--accent-color); font-weight: 600;"><i class="ti ti-robot" aria-hidden="true"></i> Agent Counter-Prompt</button>
         <button class="context-item" data-action="grammar" role="menuitem" tabindex="-1"><i class="ti ti-checks" aria-hidden="true"></i> Correct Grammar</button>
         <button class="context-item" data-action="rephrase" role="menuitem" tabindex="-1"><i class="ti ti-refresh" aria-hidden="true"></i> Rephrase Text</button>
-        <button class="context-item" data-action="concise" role="menuitem" tabindex="-1"><i class="ti ti-scissors" aria-hidden="true"></i> Make Shorter / Direct</button>
-        <button class="context-item" data-action="expand" role="menuitem" tabindex="-1"><i class="ti ti-arrows-maximize" aria-hidden="true"></i> Elaborate / Expand</button>
+        <button class="context-item" data-action="concise" role="menuitem" tabindex="-1"><i class="ti ti-scissors" aria-hidden="true"></i> Make Shorter</button>
+        <button class="context-item" data-action="expand" role="menuitem" tabindex="-1"><i class="ti ti-arrows-maximize" aria-hidden="true"></i> Make Longer</button>
         <button class="context-item" data-action="explain" role="menuitem" tabindex="-1"><i class="ti ti-info-circle" aria-hidden="true"></i> Explain This</button>
         <div class="context-divider" role="separator"></div>
         <button class="context-item" id="contextCustomBtn" role="menuitem" tabindex="-1"><i class="ti ti-prompt" aria-hidden="true"></i> Run Custom Prompt...</button>
@@ -4435,7 +4576,8 @@
             <button type="button" class="mobile-sheet-btn" data-ai-action="tone-professional"><i class="ti ti-briefcase" aria-hidden="true"></i> <span>Pro Tone</span></button>
             <button type="button" class="mobile-sheet-btn" data-ai-action="tone-casual"><i class="ti ti-coffee" aria-hidden="true"></i> <span>Casual Tone</span></button>
             <button type="button" class="mobile-sheet-btn" data-ai-action="concise"><i class="ti ti-scissors" aria-hidden="true"></i> <span>Make Shorter</span></button>
-            <button type="button" class="mobile-sheet-btn" data-ai-action="continue"><i class="ti ti-pencil" aria-hidden="true"></i> <span>Continue</span></button>
+            <button type="button" class="mobile-sheet-btn" data-ai-action="expand"><i class="ti ti-arrows-maximize" aria-hidden="true"></i> <span>Make Longer</span></button>
+            <button type="button" class="mobile-sheet-btn" data-ai-action="continue" style="grid-column: span 2;"><i class="ti ti-pencil" aria-hidden="true"></i> <span>Continue Writing</span></button>
         </div>
         <div class="mobile-sheet-section-title">Prompts &amp; Help</div>
         <div class="mobile-ai-grid">
@@ -4444,8 +4586,14 @@
             <button type="button" class="mobile-sheet-btn" data-ai-action="counter-prompt"><i class="ti ti-robot" aria-hidden="true"></i> <span>Counter-Prompt</span></button>
             <button type="button" class="mobile-sheet-btn" data-ai-action="explain"><i class="ti ti-info-circle" aria-hidden="true"></i> <span>Explain</span></button>
         </div>
+        <div class="mobile-sheet-section-title saved-cmd-header-row">
+            <span>My Saved Commands</span>
+            <button type="button" class="saved-cmd-link" id="mobileManageSavedCmdsBtn">Edit</button>
+        </div>
+        <div class="mobile-ai-grid" id="mobileSavedCommandsGrid"></div>
         <div class="mobile-sheet-custom-row">
             <input type="text" id="mobileCustomAiInput" placeholder="Custom AI instruction..." aria-label="Custom AI instruction">
+            <button type="button" class="btn btn-secondary" id="mobileCustomAiSaveBtn" style="min-height:44px; min-width:44px; padding:0 12px; flex-shrink:0;" title="Save as reusable command" aria-label="Save as reusable command"><i class="ti ti-star" aria-hidden="true"></i></button>
             <button type="button" class="btn btn-primary" id="mobileCustomAiSubmitBtn" style="min-height:44px; padding:0 16px; flex-shrink:0;">Run</button>
         </div>
     </div>
@@ -5181,6 +5329,10 @@ Works natively across **Antigravity**, **WhatsApp Desktop**, **Microsoft Teams**
             const savedLineNumbers = localStorage.getItem('zenwrite_show_line_numbers');
             if (typeof applyLineNumbersSetting === 'function') {
                 applyLineNumbersSetting(savedLineNumbers === 'true');
+            }
+            if (typeof loadSavedCommands === 'function') {
+                loadSavedCommands();
+                renderSavedCommandsUI();
             }
 
             const savedSplitRatio = localStorage.getItem('zenwrite_editor_split_ratio');
@@ -8577,7 +8729,267 @@ Do not wrap the JSON output in markdown formatting (do not include \`\`\`json or
             });
         }
 
-        // Custom prompt submit handler
+        // Custom prompt submit & save handlers
+        const SAVED_COMMANDS_KEY = 'zenwrite_custom_commands';
+        const MAX_SAVED_COMMANDS = 8;
+        const DEFAULT_SAVED_COMMANDS = [
+            { id: 'cmd-wa-short', label: 'WhatsApp Short', prompt: 'Rewrite as a short, friendly 1-2 line WhatsApp message. Keep it natural.' },
+            { id: 'cmd-bullets', label: 'Bullet Summary', prompt: 'Summarize the key points into crisp, scannable bullet points.' },
+            { id: 'cmd-followup', label: 'Polite Follow-Up', prompt: 'Turn this into a polite, professional follow-up message with a clear next step.' }
+        ];
+        let savedCommands = [];
+
+        function makeAutoCommandLabel(promptText) {
+            const words = (promptText || '').trim().split(/\s+/).filter(Boolean).slice(0, 3);
+            const raw = words.join(' ');
+            if (!raw) return 'Custom';
+            return raw.length > 24 ? raw.slice(0, 24).trim() : raw;
+        }
+
+        function persistSavedCommands() {
+            try {
+                localStorage.setItem(SAVED_COMMANDS_KEY, JSON.stringify(savedCommands));
+            } catch (err) {
+                console.warn('[ZenWrite] Could not save custom commands:', err);
+            }
+        }
+
+        function loadSavedCommands() {
+            try {
+                const raw = localStorage.getItem(SAVED_COMMANDS_KEY);
+                if (raw === null) {
+                    savedCommands = DEFAULT_SAVED_COMMANDS.map(c => ({ id: c.id, label: c.label, prompt: c.prompt }));
+                    persistSavedCommands();
+                    return;
+                }
+                const parsed = JSON.parse(raw);
+                savedCommands = Array.isArray(parsed)
+                    ? parsed.filter(c => c && typeof c.prompt === 'string' && c.prompt.trim()).slice(0, MAX_SAVED_COMMANDS).map(c => ({
+                        id: String(c.id || ('cmd-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6))),
+                        label: String(c.label || makeAutoCommandLabel(c.prompt)).trim().slice(0, 28),
+                        prompt: String(c.prompt).trim().slice(0, 280)
+                    }))
+                    : [];
+            } catch (err) {
+                savedCommands = DEFAULT_SAVED_COMMANDS.map(c => ({ id: c.id, label: c.label, prompt: c.prompt }));
+            }
+        }
+
+        function addSavedCommand(label, prompt) {
+            const cleanPrompt = (prompt || '').trim().slice(0, 280);
+            if (!cleanPrompt) {
+                if (typeof showUndoToast === 'function') showUndoToast('Enter an instruction first.');
+                return false;
+            }
+            if (savedCommands.length >= MAX_SAVED_COMMANDS) {
+                if (typeof showUndoToast === 'function') showUndoToast('Maximum 8 saved commands reached.');
+                return false;
+            }
+            const cleanLabel = ((label || '').trim() || makeAutoCommandLabel(cleanPrompt)).slice(0, 28);
+            savedCommands.push({
+                id: 'cmd-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
+                label: cleanLabel,
+                prompt: cleanPrompt
+            });
+            persistSavedCommands();
+            renderSavedCommandsUI();
+            if (typeof showUndoToast === 'function') showUndoToast(`Saved command "${cleanLabel}"`);
+            return true;
+        }
+
+        function deleteSavedCommand(id) {
+            savedCommands = savedCommands.filter(c => c.id !== id);
+            persistSavedCommands();
+            renderSavedCommandsUI();
+        }
+
+        function openSavedCommandsSettings() {
+            if (editorAiDropdown) {
+                editorAiDropdown.classList.remove('open');
+                if (editorAiMenu) editorAiMenu.classList.remove('show');
+                if (editorAiBtn) editorAiBtn.setAttribute('aria-expanded', 'false');
+            }
+            if (typeof closeAllMobileSheets === 'function') closeAllMobileSheets();
+            if (settingsToggle) settingsToggle.click();
+            setTimeout(() => {
+                const sec = document.getElementById('settingsSavedCommandsSection');
+                if (sec && typeof sec.scrollIntoView === 'function') {
+                    sec.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                }
+            }, 80);
+        }
+
+        function renderSavedCommandsUI() {
+            const desktopList = document.getElementById('desktopSavedCommandsList');
+            const mobileGrid = document.getElementById('mobileSavedCommandsGrid');
+            const settingsList = document.getElementById('settingsSavedCommandsList');
+            const countLabel = document.getElementById('savedCmdCountLabel');
+
+            if (countLabel) {
+                countLabel.textContent = `${savedCommands.length} / ${MAX_SAVED_COMMANDS}`;
+            }
+
+            if (desktopList) {
+                desktopList.innerHTML = '';
+                if (!savedCommands.length) {
+                    const empty = document.createElement('div');
+                    empty.className = 'saved-cmd-empty';
+                    empty.style.padding = '4px 10px';
+                    empty.textContent = 'No saved commands yet.';
+                    desktopList.appendChild(empty);
+                } else {
+                    savedCommands.forEach(cmd => {
+                        const btn = document.createElement('button');
+                        btn.type = 'button';
+                        btn.className = 'pane-dropdown-item';
+                        btn.setAttribute('role', 'menuitem');
+                        btn.setAttribute('tabindex', '-1');
+                        btn.title = cmd.prompt;
+                        const icon = document.createElement('i');
+                        icon.className = 'ti ti-star';
+                        icon.setAttribute('aria-hidden', 'true');
+                        const span = document.createElement('span');
+                        span.textContent = cmd.label;
+                        btn.appendChild(icon);
+                        btn.appendChild(span);
+                        btn.onclick = (e) => {
+                            e.stopPropagation();
+                            runUnifiedAIAction('custom', cmd.prompt);
+                        };
+                        desktopList.appendChild(btn);
+                    });
+                }
+            }
+
+            if (mobileGrid) {
+                mobileGrid.innerHTML = '';
+                if (!savedCommands.length) {
+                    const empty = document.createElement('div');
+                    empty.className = 'saved-cmd-empty';
+                    empty.style.gridColumn = 'span 2';
+                    empty.textContent = 'Save any custom instruction with ★ below.';
+                    mobileGrid.appendChild(empty);
+                } else {
+                    savedCommands.forEach(cmd => {
+                        const btn = document.createElement('button');
+                        btn.type = 'button';
+                        btn.className = 'mobile-sheet-btn';
+                        const icon = document.createElement('i');
+                        icon.className = 'ti ti-star';
+                        icon.setAttribute('aria-hidden', 'true');
+                        const span = document.createElement('span');
+                        span.textContent = cmd.label;
+                        btn.appendChild(icon);
+                        btn.appendChild(span);
+                        btn.addEventListener('click', (e) => {
+                            e.preventDefault();
+                            if (navigator.vibrate) navigator.vibrate(10);
+                            closeAllMobileSheets();
+                            runUnifiedAIAction('custom', cmd.prompt);
+                        });
+                        mobileGrid.appendChild(btn);
+                    });
+                }
+            }
+
+            if (settingsList) {
+                settingsList.innerHTML = '';
+                if (!savedCommands.length) {
+                    const empty = document.createElement('div');
+                    empty.className = 'saved-cmd-empty';
+                    empty.textContent = 'No saved commands yet. Add one below.';
+                    settingsList.appendChild(empty);
+                } else {
+                    savedCommands.forEach(cmd => {
+                        const row = document.createElement('div');
+                        row.className = 'saved-cmd-row';
+                        const meta = document.createElement('div');
+                        meta.className = 'saved-cmd-meta';
+                        const labelEl = document.createElement('div');
+                        labelEl.className = 'saved-cmd-label';
+                        labelEl.textContent = cmd.label;
+                        const promptEl = document.createElement('div');
+                        promptEl.className = 'saved-cmd-prompt';
+                        promptEl.textContent = cmd.prompt;
+                        meta.appendChild(labelEl);
+                        meta.appendChild(promptEl);
+
+                        const delBtn = document.createElement('button');
+                        delBtn.type = 'button';
+                        delBtn.className = 'saved-cmd-del';
+                        delBtn.title = 'Delete command';
+                        delBtn.setAttribute('aria-label', 'Delete ' + cmd.label);
+                        delBtn.innerHTML = '<i class="ti ti-x" aria-hidden="true"></i>';
+                        delBtn.onclick = () => deleteSavedCommand(cmd.id);
+
+                        row.appendChild(meta);
+                        row.appendChild(delBtn);
+                        settingsList.appendChild(row);
+                    });
+                }
+            }
+        }
+
+        const manageSavedCmdsBtn = document.getElementById('manageSavedCmdsBtn');
+        if (manageSavedCmdsBtn) {
+            manageSavedCmdsBtn.onclick = (e) => {
+                e.stopPropagation();
+                openSavedCommandsSettings();
+            };
+        }
+
+        const mobileManageSavedCmdsBtn = document.getElementById('mobileManageSavedCmdsBtn');
+        if (mobileManageSavedCmdsBtn) {
+            mobileManageSavedCmdsBtn.onclick = (e) => {
+                e.preventDefault();
+                openSavedCommandsSettings();
+            };
+        }
+
+        const anchoredCustomSaveBtn = document.getElementById('anchoredCustomSaveBtn');
+        if (anchoredCustomSaveBtn) {
+            anchoredCustomSaveBtn.onclick = (e) => {
+                e.stopPropagation();
+                const instruction = anchoredCustomInput ? anchoredCustomInput.value.trim() : '';
+                if (addSavedCommand('', instruction) && anchoredCustomInput) {
+                    anchoredCustomInput.value = '';
+                }
+            };
+        }
+
+        const mobileCustomAiSaveBtn = document.getElementById('mobileCustomAiSaveBtn');
+        if (mobileCustomAiSaveBtn && mobileCustomAiInput) {
+            mobileCustomAiSaveBtn.onclick = (e) => {
+                e.preventDefault();
+                const instruction = (mobileCustomAiInput.value || '').trim();
+                if (addSavedCommand('', instruction)) {
+                    mobileCustomAiInput.value = '';
+                }
+            };
+        }
+
+        const addSavedCmdBtn = document.getElementById('addSavedCmdBtn');
+        const newSavedCmdLabel = document.getElementById('newSavedCmdLabel');
+        const newSavedCmdPrompt = document.getElementById('newSavedCmdPrompt');
+        if (addSavedCmdBtn && newSavedCmdPrompt) {
+            const handleAddFromSettings = () => {
+                const labelVal = newSavedCmdLabel ? newSavedCmdLabel.value : '';
+                const promptVal = newSavedCmdPrompt.value;
+                if (addSavedCommand(labelVal, promptVal)) {
+                    if (newSavedCmdLabel) newSavedCmdLabel.value = '';
+                    newSavedCmdPrompt.value = '';
+                }
+            };
+            addSavedCmdBtn.onclick = handleAddFromSettings;
+            newSavedCmdPrompt.addEventListener('keydown', (e) => {
+                if (e.key === 'Enter') {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    handleAddFromSettings();
+                }
+            });
+        }
+
         if (anchoredCustomSubmitBtn) {
             anchoredCustomSubmitBtn.onclick = (e) => {
                 e.stopPropagation();
@@ -8810,7 +9222,7 @@ Do not wrap the JSON output in markdown formatting (do not include \`\`\`json or
         // Register Service Worker with instant update check
         if ('serviceWorker' in navigator) {
             window.addEventListener('load', () => {
-                navigator.serviceWorker.register('./sw.js?v=2.8.22', { updateViaCache: 'none' })
+                navigator.serviceWorker.register('./sw.js?v=2.8.23', { updateViaCache: 'none' })
                     .then((reg) => {
                         console.log('[ZenWrite PWA] Service Worker registered with scope:', reg.scope);
                         reg.update(); // Check for fresh worker immediately

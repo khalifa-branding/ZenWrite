@@ -28,8 +28,8 @@ using System.Windows.Shapes;
 using Microsoft.Win32;
 using WinForms = System.Windows.Forms;
 
-[assembly: System.Reflection.AssemblyVersion("2.8.11.0")]
-[assembly: System.Reflection.AssemblyFileVersion("2.8.11.0")]
+[assembly: System.Reflection.AssemblyVersion("2.8.12.0")]
+[assembly: System.Reflection.AssemblyFileVersion("2.8.12.0")]
 [assembly: System.Reflection.AssemblyProduct("ZenWrite Quick Assist")]
 
 namespace ZenWriteQuickAssist
@@ -665,6 +665,18 @@ namespace ZenWriteQuickAssist
     // =========================================================================
     // 2. SETTINGS & APP-CONTEXT MODELS
     // =========================================================================
+    public class SavedCommand
+    {
+        public string Label { get; set; }
+        public string Prompt { get; set; }
+
+        public SavedCommand()
+        {
+            Label = "";
+            Prompt = "";
+        }
+    }
+
     public class AppSettings
     {
         public string ApiKey { get; set; }
@@ -673,6 +685,8 @@ namespace ZenWriteQuickAssist
         public bool InstantReplace { get; set; }
         public bool StartWithWindows { get; set; }
         public bool ShowFloatingWand { get; set; }
+        public List<SavedCommand> CustomCommands { get; set; }
+        public bool CustomCommandsInitialized { get; set; }
 
         public AppSettings()
         {
@@ -682,6 +696,8 @@ namespace ZenWriteQuickAssist
             InstantReplace = false;
             StartWithWindows = false;
             ShowFloatingWand = true;
+            CustomCommands = new List<SavedCommand>();
+            CustomCommandsInitialized = false;
         }
     }
 
@@ -1670,9 +1686,51 @@ namespace ZenWriteQuickAssist
             return System.IO.Path.Combine(dir, "quick-assist.json");
         }
 
+        public const int MaxCustomCommands = 8;
+
+        public static List<SavedCommand> GetDefaultCustomCommands()
+        {
+            return new List<SavedCommand>
+            {
+                new SavedCommand
+                {
+                    Label = "WhatsApp Short",
+                    Prompt = "Rewrite as a short, friendly 1-2 line WhatsApp message. Keep it natural."
+                },
+                new SavedCommand
+                {
+                    Label = "Bullet Summary",
+                    Prompt = "Summarize the key points into crisp, scannable bullet points."
+                },
+                new SavedCommand
+                {
+                    Label = "Polite Follow-Up",
+                    Prompt = "Turn this into a polite, professional follow-up message with a clear next step."
+                }
+            };
+        }
+
+        public static string MakeAutoCommandLabel(string prompt)
+        {
+            if (string.IsNullOrWhiteSpace(prompt)) return "Custom";
+            string[] words = prompt.Trim().Split(new char[] { ' ', '\t', '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+            int take = Math.Min(3, words.Length);
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < take; i++)
+            {
+                if (i > 0) sb.Append(" ");
+                sb.Append(words[i]);
+            }
+            string raw = sb.ToString();
+            if (raw.Length > 24) raw = raw.Substring(0, 24).Trim();
+            return raw.Length == 0 ? "Custom" : raw;
+        }
+
         public static AppSettings Load()
         {
             AppSettings defaults = new AppSettings();
+            defaults.CustomCommands = GetDefaultCustomCommands();
+            defaults.CustomCommandsInitialized = true;
             try
             {
                 string path = GetSettingsPath();
@@ -1684,6 +1742,12 @@ namespace ZenWriteQuickAssist
                 if (string.IsNullOrWhiteSpace(loaded.AiModel)) loaded.AiModel = "auto";
                 if (string.IsNullOrWhiteSpace(loaded.HotkeyPreset)) loaded.HotkeyPreset = "Alt+Q";
                 if (loaded.ApiKey == null) loaded.ApiKey = "";
+                if (loaded.CustomCommands == null) loaded.CustomCommands = new List<SavedCommand>();
+                if (!loaded.CustomCommandsInitialized && loaded.CustomCommands.Count == 0)
+                {
+                    loaded.CustomCommands = GetDefaultCustomCommands();
+                    loaded.CustomCommandsInitialized = true;
+                }
                 return loaded;
             }
             catch
@@ -2211,7 +2275,7 @@ namespace ZenWriteQuickAssist
 
     internal static class UpdateEngine
     {
-        public const string CurrentVersion = "2.8.11";
+        public const string CurrentVersion = "2.8.12";
         public const string ManifestUrl = "https://raw.githubusercontent.com/khalifa-branding/ZenWrite/main/desktop-assistant/version.json";
         private static readonly HttpClient UpdateHttp = new HttpClient { Timeout = TimeSpan.FromSeconds(12) };
 
@@ -2511,9 +2575,11 @@ namespace ZenWriteQuickAssist
         private StackPanel _rootPanel;
         private bool _showCase;
         private bool _showTranslate;
+        private bool _showSaved;
         private bool _showCustom;
         private bool _caseFocusActive;
         private bool _langFocusActive;
+        private bool _savedFocusActive;
         private string _currentMode; // "menu", "loading", "result"
         private string _activeAction;
         private string _activeActionLabel;
@@ -2528,17 +2594,37 @@ namespace ZenWriteQuickAssist
         private int _selectedMenuIndex;
         private int _selectedCaseIndex;
         private int _selectedLangIndex;
+        private int _selectedSavedIndex;
         private int _selectedResultBtn;
         private bool _isErrorResult;
 
         internal int SelectedMenuIndex { get { return _selectedMenuIndex; } }
         internal int SelectedCaseIndex { get { return _selectedCaseIndex; } }
         internal int SelectedLangIndex { get { return _selectedLangIndex; } }
+        internal int SelectedSavedIndex { get { return _selectedSavedIndex; } }
         internal bool IsCaseExpanded { get { return _showCase; } }
         internal bool IsCaseFocusActive { get { return _caseFocusActive; } }
         internal bool IsTranslateExpanded { get { return _showTranslate; } }
         internal bool IsLangFocusActive { get { return _langFocusActive; } }
+        internal bool IsSavedExpanded { get { return _showSaved; } }
+        internal bool IsSavedFocusActive { get { return _savedFocusActive; } }
         internal int MenuEntryCount { get { return _menuEntries.Count; } }
+
+        private List<SavedCommand> _testSavedCommands;
+        internal void LoadSavedCommandsForTest(List<SavedCommand> cmds)
+        {
+            _testSavedCommands = cmds;
+        }
+
+        private List<SavedCommand> GetSavedCommands()
+        {
+            if (_testSavedCommands != null) return _testSavedCommands;
+            if (_host != null && _host.CurrentSettings != null && _host.CurrentSettings.CustomCommands != null)
+            {
+                return _host.CurrentSettings.CustomCommands;
+            }
+            return new List<SavedCommand>();
+        }
 
         private class MenuNavEntry
         {
@@ -2555,6 +2641,7 @@ namespace ZenWriteQuickAssist
         private readonly List<MenuNavEntry> _menuEntries = new List<MenuNavEntry>();
         private readonly List<System.Windows.Controls.Button> _caseChipButtons = new List<System.Windows.Controls.Button>();
         private readonly List<System.Windows.Controls.Button> _langChipButtons = new List<System.Windows.Controls.Button>();
+        private readonly List<System.Windows.Controls.Button> _savedChipButtons = new List<System.Windows.Controls.Button>();
         private readonly List<System.Windows.Controls.Button> _resultActionButtons = new List<System.Windows.Controls.Button>();
         private readonly List<Action> _resultActionInvokers = new List<Action>();
         private ScrollViewer _previewScrollViewer;
@@ -2715,14 +2802,17 @@ namespace ZenWriteQuickAssist
             _ctx = ctx;
             _showCase = false;
             _showTranslate = false;
+            _showSaved = false;
             bool hasText = ctx != null && !string.IsNullOrWhiteSpace(ctx.CapturedText);
             bool hasThread = ctx != null && (!string.IsNullOrWhiteSpace(ctx.ThreadContext) || !string.IsNullOrWhiteSpace(ctx.WindowImageBase64));
             _showCustom = !hasText && !hasThread;
             _caseFocusActive = false;
             _langFocusActive = false;
+            _savedFocusActive = false;
             _selectedMenuIndex = 0;
             _selectedCaseIndex = 0;
             _selectedLangIndex = 0;
+            _selectedSavedIndex = 0;
             _selectedResultBtn = 2;
             _isErrorResult = false;
             _activeAction = null;
@@ -2760,14 +2850,17 @@ namespace ZenWriteQuickAssist
             _ctx = ctx;
             _showCase = false;
             _showTranslate = false;
+            _showSaved = false;
             bool hasText = ctx != null && !string.IsNullOrWhiteSpace(ctx.CapturedText);
             bool hasThread = ctx != null && (!string.IsNullOrWhiteSpace(ctx.ThreadContext) || !string.IsNullOrWhiteSpace(ctx.WindowImageBase64));
             _showCustom = !hasText && !hasThread;
             _caseFocusActive = false;
             _langFocusActive = false;
+            _savedFocusActive = false;
             _selectedMenuIndex = 0;
             _selectedCaseIndex = 0;
             _selectedLangIndex = 0;
+            _selectedSavedIndex = 0;
             _selectedResultBtn = 2;
             _isErrorResult = false;
             RenderMenu();
@@ -2912,6 +3005,11 @@ namespace ZenWriteQuickAssist
             UpdateChipListSelection(_langChipButtons, _langFocusActive, _selectedLangIndex);
         }
 
+        private void UpdateSavedChipSelection()
+        {
+            UpdateChipListSelection(_savedChipButtons, _savedFocusActive, _selectedSavedIndex);
+        }
+
         private void UpdateChipListSelection(List<System.Windows.Controls.Button> chips, bool focusActive, int selectedIndex)
         {
             string accentHex = _ctx != null ? _ctx.AccentHex : "#00A884";
@@ -2965,6 +3063,11 @@ namespace ZenWriteQuickAssist
         private int FindVerticalLangChip(int currentIndex, int direction)
         {
             return FindVerticalChip(_langChipButtons, currentIndex, direction, 3);
+        }
+
+        private int FindVerticalSavedChip(int currentIndex, int direction)
+        {
+            return FindVerticalChip(_savedChipButtons, currentIndex, direction, 2);
         }
 
         private int FindVerticalChip(List<System.Windows.Controls.Button> chips, int currentIndex, int direction, int approxCols)
@@ -3070,12 +3173,14 @@ namespace ZenWriteQuickAssist
                         return true;
                     }
                 }
-                if (_currentMode == "menu" && (_caseFocusActive || _langFocusActive))
+                if (_currentMode == "menu" && (_caseFocusActive || _langFocusActive || _savedFocusActive))
                 {
                     _caseFocusActive = false;
                     _showCase = false;
                     _langFocusActive = false;
                     _showTranslate = false;
+                    _savedFocusActive = false;
+                    _showSaved = false;
                     RenderMenu();
                     if (IsVisible) PositionNearCursor(_ctx.CursorPos);
                     return true;
@@ -3276,6 +3381,72 @@ namespace ZenWriteQuickAssist
                     }
                 }
 
+                // Sub-mode: Navigating Saved Custom Commands chips with arrows
+                List<SavedCommand> activeSavedCmds = GetSavedCommands();
+                if (_showSaved && _savedFocusActive && _savedChipButtons.Count > 0 && activeSavedCmds.Count > 0)
+                {
+                    int n = _savedChipButtons.Count;
+                    if (key == Key.Right || (key == Key.Tab && !shift))
+                    {
+                        _selectedSavedIndex = (_selectedSavedIndex + 1) % n;
+                        UpdateSavedChipSelection();
+                        return true;
+                    }
+                    if (key == Key.Left || (key == Key.Tab && shift))
+                    {
+                        _selectedSavedIndex = (_selectedSavedIndex - 1 + n) % n;
+                        UpdateSavedChipSelection();
+                        return true;
+                    }
+                    if (key == Key.Down)
+                    {
+                        int below = FindVerticalSavedChip(_selectedSavedIndex, 1);
+                        if (below >= 0)
+                        {
+                            _selectedSavedIndex = below;
+                            UpdateSavedChipSelection();
+                        }
+                        else
+                        {
+                            _savedFocusActive = false;
+                            MoveMenuSelection(1);
+                            UpdateSavedChipSelection();
+                        }
+                        return true;
+                    }
+                    if (key == Key.Up)
+                    {
+                        int above = FindVerticalSavedChip(_selectedSavedIndex, -1);
+                        if (above >= 0)
+                        {
+                            _selectedSavedIndex = above;
+                            UpdateSavedChipSelection();
+                        }
+                        else
+                        {
+                            _savedFocusActive = false;
+                            UpdateMenuVisualSelection();
+                            UpdateSavedChipSelection();
+                        }
+                        return true;
+                    }
+                    if (key == Key.Back)
+                    {
+                        _savedFocusActive = false;
+                        _showSaved = false;
+                        RenderMenu();
+                        if (IsVisible) PositionNearCursor(_ctx.CursorPos);
+                        return true;
+                    }
+                    if (key == Key.Enter || key == Key.Space)
+                    {
+                        int cmdIdx = Math.Max(0, Math.Min(_selectedSavedIndex, activeSavedCmds.Count - 1));
+                        SavedCommand cmd = activeSavedCmds[cmdIdx];
+                        RunAction("custom", cmd.Label, cmd.Prompt, "", false);
+                        return true;
+                    }
+                }
+
                 // Vertical arrow / Tab / Home / End navigation in main menu
                 if (key == Key.Down || (key == Key.Tab && !shift))
                 {
@@ -3293,6 +3464,14 @@ namespace ZenWriteQuickAssist
                         _selectedLangIndex = 0;
                         UpdateMenuVisualSelection();
                         UpdateLangChipSelection();
+                        return true;
+                    }
+                    if (_showSaved && _selectedMenuIndex >= 0 && _selectedMenuIndex < _menuEntries.Count && _menuEntries[_selectedMenuIndex].Id == "saved-commands" && _savedChipButtons.Count > 0)
+                    {
+                        _savedFocusActive = true;
+                        _selectedSavedIndex = 0;
+                        UpdateMenuVisualSelection();
+                        UpdateSavedChipSelection();
                         return true;
                     }
                     if (_showCustom && _customInputBox != null && _selectedMenuIndex >= 0 && _selectedMenuIndex < _menuEntries.Count && _menuEntries[_selectedMenuIndex].Id == "custom")
@@ -3329,8 +3508,10 @@ namespace ZenWriteQuickAssist
                         {
                             _showCase = true;
                             _showTranslate = false;
+                            _showSaved = false;
                             _showCustom = false;
                             _langFocusActive = false;
+                            _savedFocusActive = false;
                             _caseFocusActive = true;
                             _selectedCaseIndex = 0;
                             RenderMenu();
@@ -3341,10 +3522,26 @@ namespace ZenWriteQuickAssist
                         {
                             _showTranslate = true;
                             _showCase = false;
+                            _showSaved = false;
                             _showCustom = false;
                             _caseFocusActive = false;
+                            _savedFocusActive = false;
                             _langFocusActive = true;
                             _selectedLangIndex = 0;
+                            RenderMenu();
+                            if (IsVisible) PositionNearCursor(_ctx.CursorPos);
+                            return true;
+                        }
+                        if (cur.Id == "saved-commands" && activeSavedCmds.Count > 0)
+                        {
+                            _showSaved = true;
+                            _showCase = false;
+                            _showTranslate = false;
+                            _showCustom = false;
+                            _caseFocusActive = false;
+                            _langFocusActive = false;
+                            _savedFocusActive = true;
+                            _selectedSavedIndex = 0;
                             RenderMenu();
                             if (IsVisible) PositionNearCursor(_ctx.CursorPos);
                             return true;
@@ -3354,8 +3551,10 @@ namespace ZenWriteQuickAssist
                             _showCustom = true;
                             _showCase = false;
                             _showTranslate = false;
+                            _showSaved = false;
                             _caseFocusActive = false;
                             _langFocusActive = false;
+                            _savedFocusActive = false;
                             RenderMenu();
                             if (IsVisible) PositionNearCursor(_ctx.CursorPos);
                             FocusCustomInput();
@@ -3365,13 +3564,15 @@ namespace ZenWriteQuickAssist
                 }
                 if (key == Key.Left)
                 {
-                    if (_showCase || _showTranslate || _showCustom)
+                    if (_showCase || _showTranslate || _showSaved || _showCustom)
                     {
                         _showCase = false;
                         _showTranslate = false;
+                        _showSaved = false;
                         _showCustom = false;
                         _caseFocusActive = false;
                         _langFocusActive = false;
+                        _savedFocusActive = false;
                         RenderMenu();
                         if (IsVisible) PositionNearCursor(_ctx.CursorPos);
                         return true;
@@ -3386,13 +3587,33 @@ namespace ZenWriteQuickAssist
                     }
                 }
 
+                // Direct 'S' shortcut for Saved Custom Commands
+                if (key == Key.S && activeSavedCmds.Count > 0)
+                {
+                    _showSaved = !_showSaved;
+                    _showCase = false;
+                    _showTranslate = false;
+                    _showCustom = false;
+                    _caseFocusActive = false;
+                    _langFocusActive = false;
+                    _savedFocusActive = _showSaved;
+                    int sIdx = FindMenuIndexById("saved-commands");
+                    if (sIdx >= 0) _selectedMenuIndex = sIdx;
+                    _selectedSavedIndex = 0;
+                    RenderMenu();
+                    if (IsVisible) PositionNearCursor(_ctx.CursorPos);
+                    return true;
+                }
+
                 // Direct 'C' shortcut for Change case (instant offline transform)
                 if (key == Key.C && hasText)
                 {
                     _showCase = !_showCase;
                     _showTranslate = false;
+                    _showSaved = false;
                     _showCustom = false;
                     _langFocusActive = false;
+                    _savedFocusActive = false;
                     _caseFocusActive = _showCase;
                     int cIdx = FindMenuIndexById("change-case");
                     if (cIdx >= 0) _selectedMenuIndex = cIdx;
@@ -3420,8 +3641,10 @@ namespace ZenWriteQuickAssist
                         _showCustom = !_showCustom;
                         _showCase = false;
                         _showTranslate = false;
+                        _showSaved = false;
                         _caseFocusActive = false;
                         _langFocusActive = false;
+                        _savedFocusActive = false;
                         int customIdx = FindMenuIndexById("custom");
                         if (customIdx >= 0) _selectedMenuIndex = customIdx;
                         RenderMenu();
@@ -3433,8 +3656,10 @@ namespace ZenWriteQuickAssist
                     {
                         _showTranslate = !_showTranslate;
                         _showCase = false;
+                        _showSaved = false;
                         _showCustom = false;
                         _caseFocusActive = false;
+                        _savedFocusActive = false;
                         _langFocusActive = _showTranslate;
                         int trIdx = FindMenuIndexById("translate");
                         if (trIdx >= 0) _selectedMenuIndex = trIdx;
@@ -3607,6 +3832,7 @@ namespace ZenWriteQuickAssist
             _menuEntries.Clear();
             _caseChipButtons.Clear();
             _langChipButtons.Clear();
+            _savedChipButtons.Clear();
             _resultActionButtons.Clear();
             _resultActionInvokers.Clear();
             _previewScrollViewer = null;
@@ -3705,8 +3931,10 @@ namespace ZenWriteQuickAssist
             {
                 _showCase = !_showCase;
                 _showTranslate = false;
+                _showSaved = false;
                 _showCustom = false;
                 _langFocusActive = false;
+                _savedFocusActive = false;
                 _caseFocusActive = _showCase;
                 _selectedCaseIndex = 0;
                 int caseIdx = FindMenuIndexById("change-case");
@@ -3745,8 +3973,10 @@ namespace ZenWriteQuickAssist
             {
                 _showTranslate = !_showTranslate;
                 _showCase = false;
+                _showSaved = false;
                 _showCustom = false;
                 _caseFocusActive = false;
+                _savedFocusActive = false;
                 _langFocusActive = _showTranslate;
                 _selectedLangIndex = 0;
                 int trIdx = FindMenuIndexById("translate");
@@ -3779,6 +4009,52 @@ namespace ZenWriteQuickAssist
                 _rootPanel.Children.Add(langWrap);
             }
 
+            // My Saved Commands row (always enabled when commands exist)
+            List<SavedCommand> savedCmds = GetSavedCommands();
+            if (savedCmds.Count > 0)
+            {
+                Action toggleSaved = () =>
+                {
+                    _showSaved = !_showSaved;
+                    _showCase = false;
+                    _showTranslate = false;
+                    _showCustom = false;
+                    _caseFocusActive = false;
+                    _langFocusActive = false;
+                    _savedFocusActive = _showSaved;
+                    _selectedSavedIndex = 0;
+                    int sIdx = FindMenuIndexById("saved-commands");
+                    if (sIdx >= 0) _selectedMenuIndex = sIdx;
+                    RenderMenu();
+                    PositionNearCursor(_ctx.CursorPos);
+                };
+                MenuNavEntry savedEntry = AddMenuRow("saved-commands", "My commands  " + (_showSaved ? "\u25BE" : "\u25B8"), "S", true, false, toggleSaved);
+                _rootPanel.Children.Add(savedEntry.Button);
+
+                if (_showSaved)
+                {
+                    WrapPanel savedWrap = new WrapPanel { Margin = new Thickness(14, 4, 14, 6), MaxWidth = 286 };
+                    for (int i = 0; i < savedCmds.Count; i++)
+                    {
+                        int chipIdx = i;
+                        SavedCommand cmd = savedCmds[i];
+                        System.Windows.Controls.Button chip = MakeChipButton(cmd.Label);
+                        chip.ToolTip = cmd.Prompt;
+                        chip.MouseEnter += (s, e) =>
+                        {
+                            _savedFocusActive = true;
+                            _selectedSavedIndex = chipIdx;
+                            UpdateMenuVisualSelection();
+                            UpdateSavedChipSelection();
+                        };
+                        chip.Click += (s, e) => RunAction("custom", cmd.Label, cmd.Prompt, "", false);
+                        _savedChipButtons.Add(chip);
+                        savedWrap.Children.Add(chip);
+                    }
+                    _rootPanel.Children.Add(savedWrap);
+                }
+            }
+
             // Quick Draft / Custom Instruction row (ALWAYS enabled!)
             string customLabel = hasText ? "Custom instruction..." : "Quick draft (empty box)...";
             Action toggleCustom = () =>
@@ -3786,8 +4062,10 @@ namespace ZenWriteQuickAssist
                 _showCustom = !_showCustom;
                 _showCase = false;
                 _showTranslate = false;
+                _showSaved = false;
                 _caseFocusActive = false;
                 _langFocusActive = false;
+                _savedFocusActive = false;
                 int cIdx = FindMenuIndexById("custom");
                 if (cIdx >= 0) _selectedMenuIndex = cIdx;
                 RenderMenu();
@@ -3801,9 +4079,15 @@ namespace ZenWriteQuickAssist
             {
                 DockPanel inputRow = new DockPanel { Margin = new Thickness(14, 6, 14, 8) };
                 System.Windows.Controls.Button goBtn = MakePrimaryButton("Go", accentHex);
-                goBtn.Padding = new Thickness(12, 5, 12, 5);
-                goBtn.Margin = new Thickness(6, 0, 0, 0);
+                goBtn.Padding = new Thickness(11, 5, 11, 5);
+                goBtn.Margin = new Thickness(5, 0, 0, 0);
                 DockPanel.SetDock(goBtn, Dock.Right);
+
+                System.Windows.Controls.Button saveCmdBtn = MakeChipButton("\u2605");
+                saveCmdBtn.Margin = new Thickness(5, 0, 0, 0);
+                saveCmdBtn.Padding = new Thickness(8, 5, 8, 5);
+                saveCmdBtn.ToolTip = "Save as reusable command (shortcut S)";
+                DockPanel.SetDock(saveCmdBtn, Dock.Right);
 
                 _customInputBox = new System.Windows.Controls.TextBox
                 {
@@ -3814,7 +4098,7 @@ namespace ZenWriteQuickAssist
                     BorderThickness = new Thickness(1),
                     Padding = new Thickness(8, 6, 8, 6),
                     FontSize = 13,
-                    Width = 224
+                    Width = 194
                 };
 
                 Action submitCustom = () =>
@@ -3824,6 +4108,20 @@ namespace ZenWriteQuickAssist
                     RunAction("custom", hasText ? "Custom instruction" : "Quick draft", instr, "", false);
                 };
 
+                saveCmdBtn.Click += (s, e) =>
+                {
+                    string instr = (_customInputBox.Text ?? "").Trim();
+                    if (instr.Length == 0 || _host == null) return;
+                    if (_host.SaveCustomCommand("", instr))
+                    {
+                        _showCustom = false;
+                        _showSaved = true;
+                        _savedFocusActive = true;
+                        _selectedSavedIndex = Math.Max(0, GetSavedCommands().Count - 1);
+                        RenderMenu();
+                        PositionNearCursor(_ctx.CursorPos);
+                    }
+                };
                 goBtn.Click += (s, e) => submitCustom();
                 _customInputBox.KeyDown += (s, e) =>
                 {
@@ -3835,6 +4133,7 @@ namespace ZenWriteQuickAssist
                 };
 
                 inputRow.Children.Add(goBtn);
+                inputRow.Children.Add(saveCmdBtn);
                 inputRow.Children.Add(_customInputBox);
                 _rootPanel.Children.Add(inputRow);
             }
@@ -3848,6 +4147,7 @@ namespace ZenWriteQuickAssist
             UpdateMenuVisualSelection();
             UpdateCaseChipSelection();
             UpdateLangChipSelection();
+            UpdateSavedChipSelection();
 
             // Footer hint
             string footerText;
@@ -3858,6 +4158,10 @@ namespace ZenWriteQuickAssist
             else if (_showTranslate && _langFocusActive)
             {
                 footerText = "\u2190\u2192\u2191\u2193 Pick language  \u00B7  Enter Translate  \u00B7  Esc Back";
+            }
+            else if (_showSaved && _savedFocusActive)
+            {
+                footerText = "\u2190\u2192\u2191\u2193 Pick command  \u00B7  Enter Run  \u00B7  Backspace Back";
             }
             else if (_ctx != null && _ctx.ThreadSource == "vision" && !string.IsNullOrWhiteSpace(_ctx.WindowImageBase64))
             {
@@ -5453,6 +5757,11 @@ namespace ZenWriteQuickAssist
         private System.Windows.Controls.CheckBox _instantCheck;
         private System.Windows.Controls.CheckBox _floatingWandCheck;
         private System.Windows.Controls.CheckBox _startupCheck;
+        private List<SavedCommand> _savedCommands;
+        private StackPanel _savedCmdListPanel;
+        private System.Windows.Controls.TextBox _newCmdLabelBox;
+        private System.Windows.Controls.TextBox _newCmdPromptBox;
+        private TextBlock _savedCmdHeaderText;
         private TextBlock _statusText;
         private Border _updateBanner;
         private TextBlock _updateBannerTitle;
@@ -5489,6 +5798,18 @@ namespace ZenWriteQuickAssist
             catch { }
 
             AppSettings cfg = _host.CurrentSettings;
+            _savedCommands = new List<SavedCommand>();
+            if (cfg.CustomCommands != null)
+            {
+                for (int i = 0; i < cfg.CustomCommands.Count; i++)
+                {
+                    SavedCommand c = cfg.CustomCommands[i];
+                    if (c != null && !string.IsNullOrWhiteSpace(c.Prompt))
+                    {
+                        _savedCommands.Add(new SavedCommand { Label = c.Label ?? "", Prompt = c.Prompt });
+                    }
+                }
+            }
 
             StackPanel root = new StackPanel { Margin = new Thickness(20) };
 
@@ -5652,6 +5973,92 @@ namespace ZenWriteQuickAssist
             };
             root.Children.Add(_startupCheck);
 
+            // My Saved Commands manager (Shortcut: S)
+            root.Children.Add(new Border
+            {
+                Height = 1,
+                Background = QuickMenuWindow.BrushFromHex("#2E343A"),
+                Margin = new Thickness(0, 2, 0, 10)
+            });
+            _savedCmdHeaderText = MakeFieldLabel("My Saved Commands (Shortcut: S)  \u00B7  " + _savedCommands.Count + "/" + SettingsStore.MaxCustomCommands);
+            root.Children.Add(_savedCmdHeaderText);
+            _savedCmdListPanel = new StackPanel { Margin = new Thickness(0, 6, 0, 8) };
+            root.Children.Add(_savedCmdListPanel);
+
+            _newCmdLabelBox = new System.Windows.Controls.TextBox
+            {
+                Background = QuickMenuWindow.BrushFromHex("#1A1F24"),
+                Foreground = QuickMenuWindow.BrushFromHex("#F2F4F5"),
+                CaretBrush = QuickMenuWindow.BrushFromHex("#F2F4F5"),
+                BorderBrush = QuickMenuWindow.BrushFromHex("#3A4149"),
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(8, 5, 8, 5),
+                FontSize = 12.5,
+                MaxLength = 28,
+                Margin = new Thickness(0, 0, 0, 5),
+                ToolTip = "Short label (optional — e.g. Client Reply)"
+            };
+            root.Children.Add(MakeFieldLabel("New Command Name (optional)"));
+            root.Children.Add(_newCmdLabelBox);
+
+            DockPanel addCmdRow = new DockPanel { Margin = new Thickness(0, 4, 0, 12) };
+            System.Windows.Controls.Button addCmdBtn = new System.Windows.Controls.Button
+            {
+                Content = "+ Add",
+                Background = QuickMenuWindow.BrushFromHex("#22272E"),
+                Foreground = QuickMenuWindow.BrushFromHex("#34D399"),
+                BorderBrush = QuickMenuWindow.BrushFromHex("#00A884"),
+                BorderThickness = new Thickness(1),
+                FontSize = 12,
+                FontWeight = FontWeights.SemiBold,
+                Padding = new Thickness(10, 5, 10, 5),
+                Margin = new Thickness(6, 0, 0, 0),
+                Cursor = System.Windows.Input.Cursors.Hand
+            };
+            DockPanel.SetDock(addCmdBtn, Dock.Right);
+            _newCmdPromptBox = new System.Windows.Controls.TextBox
+            {
+                Background = QuickMenuWindow.BrushFromHex("#1A1F24"),
+                Foreground = QuickMenuWindow.BrushFromHex("#F2F4F5"),
+                CaretBrush = QuickMenuWindow.BrushFromHex("#F2F4F5"),
+                BorderBrush = QuickMenuWindow.BrushFromHex("#3A4149"),
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(8, 5, 8, 5),
+                FontSize = 12.5,
+                MaxLength = 280,
+                ToolTip = "AI instruction (e.g. Reply politely in 2 short lines)"
+            };
+            Action addCmdAction = () =>
+            {
+                string promptVal = (_newCmdPromptBox.Text ?? "").Trim();
+                if (promptVal.Length == 0)
+                {
+                    _statusText.Foreground = QuickMenuWindow.BrushFromHex("#FCA5A5");
+                    _statusText.Text = "Enter an instruction to add a saved command.";
+                    return;
+                }
+                if (_savedCommands.Count >= SettingsStore.MaxCustomCommands)
+                {
+                    _statusText.Foreground = QuickMenuWindow.BrushFromHex("#FCA5A5");
+                    _statusText.Text = "Maximum " + SettingsStore.MaxCustomCommands + " saved commands reached.";
+                    return;
+                }
+                string labelVal = (_newCmdLabelBox.Text ?? "").Trim();
+                if (labelVal.Length == 0) labelVal = SettingsStore.MakeAutoCommandLabel(promptVal);
+                _savedCommands.Add(new SavedCommand { Label = labelVal, Prompt = promptVal });
+                _newCmdLabelBox.Text = "";
+                _newCmdPromptBox.Text = "";
+                RenderSavedCommandsList();
+                _statusText.Foreground = QuickMenuWindow.BrushFromHex("#34D399");
+                _statusText.Text = "Added \"" + labelVal + "\" — click Save Settings to keep it.";
+            };
+            addCmdBtn.Click += (s, e) => addCmdAction();
+            addCmdRow.Children.Add(addCmdBtn);
+            addCmdRow.Children.Add(_newCmdPromptBox);
+            root.Children.Add(MakeFieldLabel("Instruction"));
+            root.Children.Add(addCmdRow);
+            RenderSavedCommandsList();
+
             // Auto-Update Banner (visible when an update is found)
             _updateBanner = new Border
             {
@@ -5738,7 +6145,14 @@ namespace ZenWriteQuickAssist
             };
             root.Children.Add(_statusText);
 
-            Content = root;
+            ScrollViewer scroller = new ScrollViewer
+            {
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                MaxHeight = 620,
+                Content = root
+            };
+            Content = scroller;
 
             if (_host != null && _host.AvailableUpdate != null && _host.AvailableUpdate.IsUpdateAvailable)
             {
@@ -5758,6 +6172,10 @@ namespace ZenWriteQuickAssist
                 {
                     if (comboOpen) return;
                     IInputElement focused = Keyboard.FocusedElement;
+                    if (focused == _newCmdLabelBox || focused == _newCmdPromptBox)
+                    {
+                        return;
+                    }
                     if (focused is System.Windows.Controls.ComboBox || focused is System.Windows.Controls.ComboBoxItem || focused is System.Windows.Controls.Button)
                     {
                         return;
@@ -5766,6 +6184,82 @@ namespace ZenWriteQuickAssist
                     SaveAndClose();
                 }
             };
+        }
+
+        private void RenderSavedCommandsList()
+        {
+            if (_savedCmdListPanel == null) return;
+            _savedCmdListPanel.Children.Clear();
+            if (_savedCmdHeaderText != null)
+            {
+                _savedCmdHeaderText.Text = "My Saved Commands (Shortcut: S)  \u00B7  " + _savedCommands.Count + "/" + SettingsStore.MaxCustomCommands;
+            }
+            if (_savedCommands.Count == 0)
+            {
+                _savedCmdListPanel.Children.Add(new TextBlock
+                {
+                    Text = "No saved commands yet. Add one below.",
+                    FontSize = 11.5,
+                    Foreground = QuickMenuWindow.BrushFromHex("#8B949E"),
+                    Margin = new Thickness(0, 2, 0, 2)
+                });
+                return;
+            }
+            for (int i = 0; i < _savedCommands.Count; i++)
+            {
+                int removeIdx = i;
+                SavedCommand cmd = _savedCommands[i];
+                Border rowBorder = new Border
+                {
+                    Background = QuickMenuWindow.BrushFromHex("#1A1F24"),
+                    BorderBrush = QuickMenuWindow.BrushFromHex("#2E343A"),
+                    BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(5),
+                    Padding = new Thickness(8, 5, 6, 5),
+                    Margin = new Thickness(0, 0, 0, 4)
+                };
+                DockPanel dp = new DockPanel();
+                System.Windows.Controls.Button delBtn = new System.Windows.Controls.Button
+                {
+                    Content = "\u2715",
+                    Background = System.Windows.Media.Brushes.Transparent,
+                    Foreground = QuickMenuWindow.BrushFromHex("#8B949E"),
+                    BorderThickness = new Thickness(0),
+                    FontSize = 11.5,
+                    Padding = new Thickness(6, 2, 6, 2),
+                    Cursor = System.Windows.Input.Cursors.Hand,
+                    ToolTip = "Delete command"
+                };
+                DockPanel.SetDock(delBtn, Dock.Right);
+                delBtn.Click += (s, e) =>
+                {
+                    if (removeIdx >= 0 && removeIdx < _savedCommands.Count)
+                    {
+                        _savedCommands.RemoveAt(removeIdx);
+                        RenderSavedCommandsList();
+                    }
+                };
+                StackPanel meta = new StackPanel();
+                meta.Children.Add(new TextBlock
+                {
+                    Text = cmd.Label,
+                    FontSize = 12,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = QuickMenuWindow.BrushFromHex("#E6EDF3"),
+                    TextTrimming = TextTrimming.CharacterEllipsis
+                });
+                meta.Children.Add(new TextBlock
+                {
+                    Text = cmd.Prompt,
+                    FontSize = 11,
+                    Foreground = QuickMenuWindow.BrushFromHex("#8B949E"),
+                    TextTrimming = TextTrimming.CharacterEllipsis
+                });
+                dp.Children.Add(delBtn);
+                dp.Children.Add(meta);
+                rowBorder.Child = dp;
+                _savedCmdListPanel.Children.Add(rowBorder);
+            }
         }
 
         private void ShowUpdateBanner(UpdateInfo info)
@@ -5852,7 +6346,9 @@ namespace ZenWriteQuickAssist
                 HotkeyPreset = _hotkeyCombo.SelectedItem != null ? _hotkeyCombo.SelectedItem.ToString() : "Alt+Q",
                 InstantReplace = _instantCheck.IsChecked == true,
                 ShowFloatingWand = _floatingWandCheck.IsChecked == true,
-                StartWithWindows = _startupCheck.IsChecked == true
+                StartWithWindows = _startupCheck.IsChecked == true,
+                CustomCommands = new List<SavedCommand>(_savedCommands),
+                CustomCommandsInitialized = true
             };
 
             string hotkeyMsg = _host.UpdateSettings(updated);
@@ -6188,6 +6684,22 @@ namespace ZenWriteQuickAssist
                 return;
             }
             TriggerQuickAssist(true, targetHwnd, anchorPt);
+        }
+
+        public bool SaveCustomCommand(string label, string prompt)
+        {
+            string cleanPrompt = (prompt ?? "").Trim();
+            if (cleanPrompt.Length == 0) return false;
+            if (cleanPrompt.Length > 280) cleanPrompt = cleanPrompt.Substring(0, 280);
+            if (CurrentSettings.CustomCommands == null) CurrentSettings.CustomCommands = new List<SavedCommand>();
+            if (CurrentSettings.CustomCommands.Count >= SettingsStore.MaxCustomCommands) return false;
+            string cleanLabel = (label ?? "").Trim();
+            if (cleanLabel.Length == 0) cleanLabel = SettingsStore.MakeAutoCommandLabel(cleanPrompt);
+            if (cleanLabel.Length > 28) cleanLabel = cleanLabel.Substring(0, 28);
+            CurrentSettings.CustomCommands.Add(new SavedCommand { Label = cleanLabel, Prompt = cleanPrompt });
+            CurrentSettings.CustomCommandsInitialized = true;
+            SettingsStore.Save(CurrentSettings);
+            return true;
         }
 
         public string UpdateSettings(AppSettings updated)
@@ -6796,6 +7308,31 @@ namespace ZenWriteQuickAssist
                     throw new Exception("WhatsApp Desktop ComputeButtonRectPx failed");
 
                 results.Add("PASS: Floating ZenWrite Wand (Antigravity, WinUI 3 WebView2 sibling WhatsApp Desktop & mixed-DPI) OK");
+
+                // 14. Saved Custom Commands defaults, JSON round-trip & QuickMenuWindow 'S' shortcut navigation
+                List<SavedCommand> defCmds = SettingsStore.GetDefaultCustomCommands();
+                if (defCmds == null || defCmds.Count != 3 || string.IsNullOrWhiteSpace(defCmds[0].Label) || string.IsNullOrWhiteSpace(defCmds[0].Prompt))
+                    throw new Exception("GetDefaultCustomCommands must return 3 valid commands");
+                if (SettingsStore.MakeAutoCommandLabel("Reply politely in two short sentences") != "Reply politely in")
+                    throw new Exception("MakeAutoCommandLabel unexpected result");
+                AppSettings cmdCfg = new AppSettings { CustomCommands = defCmds, CustomCommandsInitialized = true };
+                string cmdJson = cfgSer.Serialize(cmdCfg);
+                AppSettings cmdRoundTrip = cfgSer.Deserialize<AppSettings>(cmdJson);
+                if (cmdRoundTrip == null || !cmdRoundTrip.CustomCommandsInitialized || cmdRoundTrip.CustomCommands == null || cmdRoundTrip.CustomCommands.Count != 3)
+                    throw new Exception("SavedCommand JSON round-trip failed");
+                w.LoadSavedCommandsForTest(defCmds);
+                w.LoadContextForTest(agy);
+                if (w.MenuEntryCount != 12) throw new Exception("Expected 12 menu rows with Saved Commands, got " + w.MenuEntryCount);
+                if (!w.HandleKey(Key.S, Key.None, false, false) || !w.IsSavedExpanded || !w.IsSavedFocusActive || w.SelectedSavedIndex != 0)
+                    throw new Exception("Key.S expand Saved Commands failed");
+                if (!w.HandleKey(Key.Right, Key.None, false, false) || w.SelectedSavedIndex != 1)
+                    throw new Exception("Saved Commands Right chip nav failed");
+                if (!w.HandleKey(Key.Left, Key.None, false, false) || w.SelectedSavedIndex != 0)
+                    throw new Exception("Saved Commands Left chip nav failed");
+                if (!w.HandleKey(Key.Back, Key.None, false, false) || w.IsSavedExpanded || w.IsSavedFocusActive)
+                    throw new Exception("Saved Commands Back collapse failed");
+                w.LoadSavedCommandsForTest(null);
+                results.Add("PASS: Saved Custom Commands defaults, JSON round-trip & 'S' chip navigation OK");
 
                 File.WriteAllLines(System.IO.Path.Combine(System.IO.Path.GetTempPath(), "zenwrite-quickassist-selftest.log"), results.ToArray());
                 return 0;
