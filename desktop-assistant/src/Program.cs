@@ -2797,18 +2797,101 @@ namespace ZenWriteQuickAssist
             }
         }
 
-        public void ShowForContext(TargetAppContext ctx)
+        private void ResetSubPanels()
         {
-            _ctx = ctx;
             _showCase = false;
             _showTranslate = false;
             _showSaved = false;
-            bool hasText = ctx != null && !string.IsNullOrWhiteSpace(ctx.CapturedText);
-            bool hasThread = ctx != null && (!string.IsNullOrWhiteSpace(ctx.ThreadContext) || !string.IsNullOrWhiteSpace(ctx.WindowImageBase64));
-            _showCustom = !hasText && !hasThread;
+            _showCustom = false;
             _caseFocusActive = false;
             _langFocusActive = false;
             _savedFocusActive = false;
+        }
+
+        private void RefreshMenuLayout()
+        {
+            RenderMenu();
+            if (IsVisible) PositionNearCursor(_ctx.CursorPos);
+        }
+
+        private bool HandleChipStripKey(
+            Key key,
+            bool shift,
+            int chipCount,
+            ref int selectedIndex,
+            ref bool isExpanded,
+            ref bool isFocusActive,
+            Func<int, int, int> findVertical,
+            Action updateSelection,
+            Action<int> onActivate)
+        {
+            if (chipCount <= 0) return false;
+            if (key == Key.Right || (key == Key.Tab && !shift))
+            {
+                selectedIndex = (selectedIndex + 1) % chipCount;
+                updateSelection();
+                return true;
+            }
+            if (key == Key.Left || (key == Key.Tab && shift))
+            {
+                selectedIndex = (selectedIndex - 1 + chipCount) % chipCount;
+                updateSelection();
+                return true;
+            }
+            if (key == Key.Down)
+            {
+                int below = findVertical(selectedIndex, 1);
+                if (below >= 0)
+                {
+                    selectedIndex = below;
+                    updateSelection();
+                }
+                else
+                {
+                    isFocusActive = false;
+                    MoveMenuSelection(1);
+                    updateSelection();
+                }
+                return true;
+            }
+            if (key == Key.Up)
+            {
+                int above = findVertical(selectedIndex, -1);
+                if (above >= 0)
+                {
+                    selectedIndex = above;
+                    updateSelection();
+                }
+                else
+                {
+                    isFocusActive = false;
+                    UpdateMenuVisualSelection();
+                    updateSelection();
+                }
+                return true;
+            }
+            if (key == Key.Back)
+            {
+                isFocusActive = false;
+                isExpanded = false;
+                RefreshMenuLayout();
+                return true;
+            }
+            if (key == Key.Enter || key == Key.Space)
+            {
+                onActivate(selectedIndex);
+                return true;
+            }
+            return false;
+        }
+
+        public void ShowForContext(TargetAppContext ctx)
+        {
+            _ctx = ctx;
+            ResetSubPanels();
+            bool hasText = ctx != null && !string.IsNullOrWhiteSpace(ctx.CapturedText);
+            bool hasThread = ctx != null && (!string.IsNullOrWhiteSpace(ctx.ThreadContext) || !string.IsNullOrWhiteSpace(ctx.WindowImageBase64));
+            _showCustom = !hasText && !hasThread;
             _selectedMenuIndex = 0;
             _selectedCaseIndex = 0;
             _selectedLangIndex = 0;
@@ -2848,15 +2931,10 @@ namespace ZenWriteQuickAssist
         internal void LoadContextForTest(TargetAppContext ctx)
         {
             _ctx = ctx;
-            _showCase = false;
-            _showTranslate = false;
-            _showSaved = false;
+            ResetSubPanels();
             bool hasText = ctx != null && !string.IsNullOrWhiteSpace(ctx.CapturedText);
             bool hasThread = ctx != null && (!string.IsNullOrWhiteSpace(ctx.ThreadContext) || !string.IsNullOrWhiteSpace(ctx.WindowImageBase64));
             _showCustom = !hasText && !hasThread;
-            _caseFocusActive = false;
-            _langFocusActive = false;
-            _savedFocusActive = false;
             _selectedMenuIndex = 0;
             _selectedCaseIndex = 0;
             _selectedLangIndex = 0;
@@ -3175,14 +3253,8 @@ namespace ZenWriteQuickAssist
                 }
                 if (_currentMode == "menu" && (_caseFocusActive || _langFocusActive || _savedFocusActive))
                 {
-                    _caseFocusActive = false;
-                    _showCase = false;
-                    _langFocusActive = false;
-                    _showTranslate = false;
-                    _savedFocusActive = false;
-                    _showSaved = false;
-                    RenderMenu();
-                    if (IsVisible) PositionNearCursor(_ctx.CursorPos);
+                    ResetSubPanels();
+                    RefreshMenuLayout();
                     return true;
                 }
                 CancelAndHide(true);
@@ -3251,200 +3323,37 @@ namespace ZenWriteQuickAssist
                 bool hasText = _ctx != null && !string.IsNullOrWhiteSpace(_ctx.CapturedText);
 
                 // Sub-mode: Navigating Change case chips with arrows
-                if (_showCase && _caseFocusActive && _caseChipButtons.Count > 0)
+                if (_showCase && _caseFocusActive &&
+                    HandleChipStripKey(key, shift, _caseChipButtons.Count, ref _selectedCaseIndex, ref _showCase, ref _caseFocusActive,
+                        FindVerticalCaseChip, UpdateCaseChipSelection, idx => ApplyCaseChange(CaseOptionIds[idx])))
                 {
-                    int n = _caseChipButtons.Count;
-                    if (key == Key.Right || (key == Key.Tab && !shift))
-                    {
-                        _selectedCaseIndex = (_selectedCaseIndex + 1) % n;
-                        UpdateCaseChipSelection();
-                        return true;
-                    }
-                    if (key == Key.Left || (key == Key.Tab && shift))
-                    {
-                        _selectedCaseIndex = (_selectedCaseIndex - 1 + n) % n;
-                        UpdateCaseChipSelection();
-                        return true;
-                    }
-                    if (key == Key.Down)
-                    {
-                        int below = FindVerticalCaseChip(_selectedCaseIndex, 1);
-                        if (below >= 0)
-                        {
-                            _selectedCaseIndex = below;
-                            UpdateCaseChipSelection();
-                        }
-                        else
-                        {
-                            // Step down out of case grid to Translate / Custom row
-                            _caseFocusActive = false;
-                            MoveMenuSelection(1);
-                            UpdateCaseChipSelection();
-                        }
-                        return true;
-                    }
-                    if (key == Key.Up)
-                    {
-                        int above = FindVerticalCaseChip(_selectedCaseIndex, -1);
-                        if (above >= 0)
-                        {
-                            _selectedCaseIndex = above;
-                            UpdateCaseChipSelection();
-                        }
-                        else
-                        {
-                            // Step back up to Change case row
-                            _caseFocusActive = false;
-                            UpdateMenuVisualSelection();
-                            UpdateCaseChipSelection();
-                        }
-                        return true;
-                    }
-                    if (key == Key.Back)
-                    {
-                        _caseFocusActive = false;
-                        _showCase = false;
-                        RenderMenu();
-                        if (IsVisible) PositionNearCursor(_ctx.CursorPos);
-                        return true;
-                    }
-                    if (key == Key.Enter || key == Key.Space)
-                    {
-                        ApplyCaseChange(CaseOptionIds[_selectedCaseIndex]);
-                        return true;
-                    }
+                    return true;
                 }
 
                 // Sub-mode: Navigating Translate language chips with arrows
-                if (_showTranslate && _langFocusActive && _langChipButtons.Count > 0)
+                if (_showTranslate && _langFocusActive &&
+                    HandleChipStripKey(key, shift, _langChipButtons.Count, ref _selectedLangIndex, ref _showTranslate, ref _langFocusActive,
+                        FindVerticalLangChip, UpdateLangChipSelection, idx =>
+                        {
+                            string lang = TranslateLanguages[idx];
+                            RunAction("translate", "Translate to " + lang, "", lang, false);
+                        }))
                 {
-                    int n = _langChipButtons.Count;
-                    if (key == Key.Right || (key == Key.Tab && !shift))
-                    {
-                        _selectedLangIndex = (_selectedLangIndex + 1) % n;
-                        UpdateLangChipSelection();
-                        return true;
-                    }
-                    if (key == Key.Left || (key == Key.Tab && shift))
-                    {
-                        _selectedLangIndex = (_selectedLangIndex - 1 + n) % n;
-                        UpdateLangChipSelection();
-                        return true;
-                    }
-                    if (key == Key.Down)
-                    {
-                        int below = FindVerticalLangChip(_selectedLangIndex, 1);
-                        if (below >= 0)
-                        {
-                            _selectedLangIndex = below;
-                            UpdateLangChipSelection();
-                        }
-                        else
-                        {
-                            // Step down out of language grid to Custom instruction row
-                            _langFocusActive = false;
-                            MoveMenuSelection(1);
-                            UpdateLangChipSelection();
-                        }
-                        return true;
-                    }
-                    if (key == Key.Up)
-                    {
-                        int above = FindVerticalLangChip(_selectedLangIndex, -1);
-                        if (above >= 0)
-                        {
-                            _selectedLangIndex = above;
-                            UpdateLangChipSelection();
-                        }
-                        else
-                        {
-                            // Step back up to Translate row
-                            _langFocusActive = false;
-                            UpdateMenuVisualSelection();
-                            UpdateLangChipSelection();
-                        }
-                        return true;
-                    }
-                    if (key == Key.Back)
-                    {
-                        _langFocusActive = false;
-                        _showTranslate = false;
-                        RenderMenu();
-                        if (IsVisible) PositionNearCursor(_ctx.CursorPos);
-                        return true;
-                    }
-                    if (key == Key.Enter || key == Key.Space)
-                    {
-                        string lang = TranslateLanguages[_selectedLangIndex];
-                        RunAction("translate", "Translate to " + lang, "", lang, false);
-                        return true;
-                    }
+                    return true;
                 }
 
                 // Sub-mode: Navigating Saved Custom Commands chips with arrows
                 List<SavedCommand> activeSavedCmds = GetSavedCommands();
-                if (_showSaved && _savedFocusActive && _savedChipButtons.Count > 0 && activeSavedCmds.Count > 0)
+                if (_showSaved && _savedFocusActive && activeSavedCmds.Count > 0 &&
+                    HandleChipStripKey(key, shift, _savedChipButtons.Count, ref _selectedSavedIndex, ref _showSaved, ref _savedFocusActive,
+                        FindVerticalSavedChip, UpdateSavedChipSelection, idx =>
+                        {
+                            int cmdIdx = Math.Max(0, Math.Min(idx, activeSavedCmds.Count - 1));
+                            SavedCommand cmd = activeSavedCmds[cmdIdx];
+                            RunAction("custom", cmd.Label, cmd.Prompt, "", false);
+                        }))
                 {
-                    int n = _savedChipButtons.Count;
-                    if (key == Key.Right || (key == Key.Tab && !shift))
-                    {
-                        _selectedSavedIndex = (_selectedSavedIndex + 1) % n;
-                        UpdateSavedChipSelection();
-                        return true;
-                    }
-                    if (key == Key.Left || (key == Key.Tab && shift))
-                    {
-                        _selectedSavedIndex = (_selectedSavedIndex - 1 + n) % n;
-                        UpdateSavedChipSelection();
-                        return true;
-                    }
-                    if (key == Key.Down)
-                    {
-                        int below = FindVerticalSavedChip(_selectedSavedIndex, 1);
-                        if (below >= 0)
-                        {
-                            _selectedSavedIndex = below;
-                            UpdateSavedChipSelection();
-                        }
-                        else
-                        {
-                            _savedFocusActive = false;
-                            MoveMenuSelection(1);
-                            UpdateSavedChipSelection();
-                        }
-                        return true;
-                    }
-                    if (key == Key.Up)
-                    {
-                        int above = FindVerticalSavedChip(_selectedSavedIndex, -1);
-                        if (above >= 0)
-                        {
-                            _selectedSavedIndex = above;
-                            UpdateSavedChipSelection();
-                        }
-                        else
-                        {
-                            _savedFocusActive = false;
-                            UpdateMenuVisualSelection();
-                            UpdateSavedChipSelection();
-                        }
-                        return true;
-                    }
-                    if (key == Key.Back)
-                    {
-                        _savedFocusActive = false;
-                        _showSaved = false;
-                        RenderMenu();
-                        if (IsVisible) PositionNearCursor(_ctx.CursorPos);
-                        return true;
-                    }
-                    if (key == Key.Enter || key == Key.Space)
-                    {
-                        int cmdIdx = Math.Max(0, Math.Min(_selectedSavedIndex, activeSavedCmds.Count - 1));
-                        SavedCommand cmd = activeSavedCmds[cmdIdx];
-                        RunAction("custom", cmd.Label, cmd.Prompt, "", false);
-                        return true;
-                    }
+                    return true;
                 }
 
                 // Vertical arrow / Tab / Home / End navigation in main menu
@@ -3506,57 +3415,36 @@ namespace ZenWriteQuickAssist
                         MenuNavEntry cur = _menuEntries[_selectedMenuIndex];
                         if (cur.Id == "change-case" && hasText)
                         {
+                            ResetSubPanels();
                             _showCase = true;
-                            _showTranslate = false;
-                            _showSaved = false;
-                            _showCustom = false;
-                            _langFocusActive = false;
-                            _savedFocusActive = false;
                             _caseFocusActive = true;
                             _selectedCaseIndex = 0;
-                            RenderMenu();
-                            if (IsVisible) PositionNearCursor(_ctx.CursorPos);
+                            RefreshMenuLayout();
                             return true;
                         }
                         if (cur.Id == "translate" && hasText)
                         {
+                            ResetSubPanels();
                             _showTranslate = true;
-                            _showCase = false;
-                            _showSaved = false;
-                            _showCustom = false;
-                            _caseFocusActive = false;
-                            _savedFocusActive = false;
                             _langFocusActive = true;
                             _selectedLangIndex = 0;
-                            RenderMenu();
-                            if (IsVisible) PositionNearCursor(_ctx.CursorPos);
+                            RefreshMenuLayout();
                             return true;
                         }
                         if (cur.Id == "saved-commands" && activeSavedCmds.Count > 0)
                         {
+                            ResetSubPanels();
                             _showSaved = true;
-                            _showCase = false;
-                            _showTranslate = false;
-                            _showCustom = false;
-                            _caseFocusActive = false;
-                            _langFocusActive = false;
                             _savedFocusActive = true;
                             _selectedSavedIndex = 0;
-                            RenderMenu();
-                            if (IsVisible) PositionNearCursor(_ctx.CursorPos);
+                            RefreshMenuLayout();
                             return true;
                         }
                         if (cur.Id == "custom")
                         {
+                            ResetSubPanels();
                             _showCustom = true;
-                            _showCase = false;
-                            _showTranslate = false;
-                            _showSaved = false;
-                            _caseFocusActive = false;
-                            _langFocusActive = false;
-                            _savedFocusActive = false;
-                            RenderMenu();
-                            if (IsVisible) PositionNearCursor(_ctx.CursorPos);
+                            RefreshMenuLayout();
                             FocusCustomInput();
                             return true;
                         }
@@ -3566,15 +3454,8 @@ namespace ZenWriteQuickAssist
                 {
                     if (_showCase || _showTranslate || _showSaved || _showCustom)
                     {
-                        _showCase = false;
-                        _showTranslate = false;
-                        _showSaved = false;
-                        _showCustom = false;
-                        _caseFocusActive = false;
-                        _langFocusActive = false;
-                        _savedFocusActive = false;
-                        RenderMenu();
-                        if (IsVisible) PositionNearCursor(_ctx.CursorPos);
+                        ResetSubPanels();
+                        RefreshMenuLayout();
                         return true;
                     }
                 }
@@ -3590,36 +3471,28 @@ namespace ZenWriteQuickAssist
                 // Direct 'S' shortcut for Saved Custom Commands
                 if (key == Key.S && activeSavedCmds.Count > 0)
                 {
-                    _showSaved = !_showSaved;
-                    _showCase = false;
-                    _showTranslate = false;
-                    _showCustom = false;
-                    _caseFocusActive = false;
-                    _langFocusActive = false;
-                    _savedFocusActive = _showSaved;
+                    bool next = !_showSaved;
+                    ResetSubPanels();
+                    _showSaved = next;
+                    _savedFocusActive = next;
                     int sIdx = FindMenuIndexById("saved-commands");
                     if (sIdx >= 0) _selectedMenuIndex = sIdx;
                     _selectedSavedIndex = 0;
-                    RenderMenu();
-                    if (IsVisible) PositionNearCursor(_ctx.CursorPos);
+                    RefreshMenuLayout();
                     return true;
                 }
 
                 // Direct 'C' shortcut for Change case (instant offline transform)
                 if (key == Key.C && hasText)
                 {
-                    _showCase = !_showCase;
-                    _showTranslate = false;
-                    _showSaved = false;
-                    _showCustom = false;
-                    _langFocusActive = false;
-                    _savedFocusActive = false;
-                    _caseFocusActive = _showCase;
+                    bool next = !_showCase;
+                    ResetSubPanels();
+                    _showCase = next;
+                    _caseFocusActive = next;
                     int cIdx = FindMenuIndexById("change-case");
                     if (cIdx >= 0) _selectedMenuIndex = cIdx;
                     _selectedCaseIndex = 0;
-                    RenderMenu();
-                    if (IsVisible) PositionNearCursor(_ctx.CursorPos);
+                    RefreshMenuLayout();
                     return true;
                 }
 
@@ -3638,34 +3511,25 @@ namespace ZenWriteQuickAssist
                 {
                     if (digit == "0")
                     {
-                        _showCustom = !_showCustom;
-                        _showCase = false;
-                        _showTranslate = false;
-                        _showSaved = false;
-                        _caseFocusActive = false;
-                        _langFocusActive = false;
-                        _savedFocusActive = false;
+                        bool next = !_showCustom;
+                        ResetSubPanels();
+                        _showCustom = next;
                         int customIdx = FindMenuIndexById("custom");
                         if (customIdx >= 0) _selectedMenuIndex = customIdx;
-                        RenderMenu();
-                        if (IsVisible) PositionNearCursor(_ctx.CursorPos);
+                        RefreshMenuLayout();
                         if (_showCustom) FocusCustomInput();
                         return true;
                     }
                     if (digit == "9" && hasText)
                     {
-                        _showTranslate = !_showTranslate;
-                        _showCase = false;
-                        _showSaved = false;
-                        _showCustom = false;
-                        _caseFocusActive = false;
-                        _savedFocusActive = false;
-                        _langFocusActive = _showTranslate;
+                        bool next = !_showTranslate;
+                        ResetSubPanels();
+                        _showTranslate = next;
+                        _langFocusActive = next;
                         int trIdx = FindMenuIndexById("translate");
                         if (trIdx >= 0) _selectedMenuIndex = trIdx;
                         _selectedLangIndex = 0;
-                        RenderMenu();
-                        if (IsVisible) PositionNearCursor(_ctx.CursorPos);
+                        RefreshMenuLayout();
                         return true;
                     }
                     for (int i = 0; i < CoreItems.Length; i++)
@@ -3929,13 +3793,10 @@ namespace ZenWriteQuickAssist
             // Change case toggle row (instant offline transform)
             Action toggleCase = () =>
             {
-                _showCase = !_showCase;
-                _showTranslate = false;
-                _showSaved = false;
-                _showCustom = false;
-                _langFocusActive = false;
-                _savedFocusActive = false;
-                _caseFocusActive = _showCase;
+                bool next = !_showCase;
+                ResetSubPanels();
+                _showCase = next;
+                _caseFocusActive = next;
                 _selectedCaseIndex = 0;
                 int caseIdx = FindMenuIndexById("change-case");
                 if (caseIdx >= 0) _selectedMenuIndex = caseIdx;
@@ -3971,13 +3832,10 @@ namespace ZenWriteQuickAssist
             // Translate toggle row
             Action toggleTranslate = () =>
             {
-                _showTranslate = !_showTranslate;
-                _showCase = false;
-                _showSaved = false;
-                _showCustom = false;
-                _caseFocusActive = false;
-                _savedFocusActive = false;
-                _langFocusActive = _showTranslate;
+                bool next = !_showTranslate;
+                ResetSubPanels();
+                _showTranslate = next;
+                _langFocusActive = next;
                 _selectedLangIndex = 0;
                 int trIdx = FindMenuIndexById("translate");
                 if (trIdx >= 0) _selectedMenuIndex = trIdx;
@@ -4015,13 +3873,10 @@ namespace ZenWriteQuickAssist
             {
                 Action toggleSaved = () =>
                 {
-                    _showSaved = !_showSaved;
-                    _showCase = false;
-                    _showTranslate = false;
-                    _showCustom = false;
-                    _caseFocusActive = false;
-                    _langFocusActive = false;
-                    _savedFocusActive = _showSaved;
+                    bool next = !_showSaved;
+                    ResetSubPanels();
+                    _showSaved = next;
+                    _savedFocusActive = next;
                     _selectedSavedIndex = 0;
                     int sIdx = FindMenuIndexById("saved-commands");
                     if (sIdx >= 0) _selectedMenuIndex = sIdx;
@@ -4059,13 +3914,9 @@ namespace ZenWriteQuickAssist
             string customLabel = hasText ? "Custom instruction..." : "Quick draft (empty box)...";
             Action toggleCustom = () =>
             {
-                _showCustom = !_showCustom;
-                _showCase = false;
-                _showTranslate = false;
-                _showSaved = false;
-                _caseFocusActive = false;
-                _langFocusActive = false;
-                _savedFocusActive = false;
+                bool next = !_showCustom;
+                ResetSubPanels();
+                _showCustom = next;
                 int cIdx = FindMenuIndexById("custom");
                 if (cIdx >= 0) _selectedMenuIndex = cIdx;
                 RenderMenu();

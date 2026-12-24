@@ -2729,23 +2729,6 @@
         .mobile-backdrop {
             display: none;
             position: fixed;
-            top: 0;
-            left: 0;
-            width: 100vw;
-            height: 100vh;
-            height: 100dvh;
-            background: rgba(0, 0, 0, 0.5);
-            backdrop-filter: blur(4px);
-            -webkit-backdrop-filter: blur(4px);
-            z-index: 40;
-            opacity: 0;
-            transition: opacity 0.25s cubic-bezier(0.4, 0, 0.2, 1);
-            pointer-events: none;
-        }
-
-        .mobile-backdrop {
-            display: none;
-            position: fixed;
             inset: 0;
             background: rgba(0, 0, 0, 0.65);
             backdrop-filter: blur(8px);
@@ -5168,6 +5151,12 @@ Works natively across **Antigravity**, **WhatsApp Desktop**, **Microsoft Teams**
             return isProtectedGuideDoc(doc);
         }
 
+        function guardProtectedGuide(customMsg = 'Guide is protected — click + New to start writing.') {
+            if (!isActiveDocProtectedGuide()) return false;
+            if (typeof showUndoToast === 'function') showUndoToast(customMsg);
+            return true;
+        }
+
         function ensureWelcomeGuideDocument() {
             const existing = documents.filter(d => d && (d.id === WELCOME_GUIDE_DOC_ID || d.isPinnedGuide || d.title === WELCOME_GUIDE_TITLE));
             const rest = documents.filter(d => d && !(d.id === WELCOME_GUIDE_DOC_ID || d.isPinnedGuide || d.title === WELCOME_GUIDE_TITLE));
@@ -7084,10 +7073,7 @@ Do not wrap the JSON output in markdown formatting (do not include \`\`\`json or
 
         // --- Markdown Toolbar Formatting (Desktop & Mobile) ---
         function applyMarkdownFormat(type) {
-            if (isActiveDocProtectedGuide()) {
-                if (typeof showUndoToast === 'function') showUndoToast('Guide is protected — click + New to start writing.');
-                return;
-            }
+            if (guardProtectedGuide()) return;
             historyRecordState(true);
             const start = editorTextarea.selectionStart;
             const end = editorTextarea.selectionEnd;
@@ -7592,10 +7578,7 @@ Do not wrap the JSON output in markdown formatting (do not include \`\`\`json or
 
         function applyCaseTransform(mode) {
             if (!editorTextarea) return;
-            if (isActiveDocProtectedGuide()) {
-                if (typeof showUndoToast === 'function') showUndoToast('Guide is protected — click + New to start writing.');
-                return;
-            }
+            if (guardProtectedGuide()) return;
             const val = editorTextarea.value;
             if (!val) {
                 if (typeof showUndoToast === 'function') showUndoToast('Type or select some text first.');
@@ -7850,10 +7833,7 @@ Do not wrap the JSON output in markdown formatting (do not include \`\`\`json or
         if (mobileClearCanvasBtn) {
             mobileClearCanvasBtn.onclick = () => {
                 closeAllMobileSheets();
-                if (isActiveDocProtectedGuide()) {
-                    if (typeof showUndoToast === 'function') showUndoToast('Guide is protected — click + New to start writing.');
-                    return;
-                }
+                if (guardProtectedGuide()) return;
                 const val = editorTextarea.value;
                 if (!val) return;
                 const prev = { content: val, start: 0, end: val.length };
@@ -7875,10 +7855,7 @@ Do not wrap the JSON output in markdown formatting (do not include \`\`\`json or
             sheetClearDocBtn.onclick = () => {
                 if (mobileActionsSheet) mobileActionsSheet.classList.remove('active');
                 updateBackdropState();
-                if (isActiveDocProtectedGuide()) {
-                    if (typeof showUndoToast === 'function') showUndoToast('Guide is protected — click + New to start writing.');
-                    return;
-                }
+                if (guardProtectedGuide()) return;
                 const val = editorTextarea.value;
                 if (!val) return;
                 const prev = { content: val, start: 0, end: val.length };
@@ -8512,9 +8489,7 @@ Do not wrap the JSON output in markdown formatting (do not include \`\`\`json or
 
                 focusAiMenuItem(0);
             } else {
-                editorAiDropdown.classList.remove('open');
-                editorAiMenu.classList.remove('show');
-                editorAiBtn.setAttribute('aria-expanded', 'false');
+                closeEditorAiDropdown();
                 aiMenuActiveIndex = -1;
             }
         }
@@ -8600,21 +8575,21 @@ Do not wrap the JSON output in markdown formatting (do not include \`\`\`json or
             });
         }
 
+        function closeEditorAiDropdown() {
+            if (!editorAiDropdown) return;
+            editorAiDropdown.classList.remove('open');
+            if (editorAiMenu) editorAiMenu.classList.remove('show');
+            if (editorAiBtn) editorAiBtn.setAttribute('aria-expanded', 'false');
+        }
+
         // Unified AI action runner
         async function runUnifiedAIAction(action, customPrompt = '') {
-            if (editorAiDropdown) {
-                editorAiDropdown.classList.remove('open');
-                editorAiMenu.classList.remove('show');
-                editorAiBtn.setAttribute('aria-expanded', 'false');
-            }
+            closeEditorAiDropdown();
             if (typeof mobileSelectionPill !== 'undefined' && mobileSelectionPill) {
                 mobileSelectionPill.classList.remove('active');
             }
 
-            if (isActiveDocProtectedGuide() && action !== 'explain' && action !== 'counter-prompt') {
-                if (typeof showUndoToast === 'function') {
-                    showUndoToast('Guide is protected — click + New to write and edit your own text.');
-                }
+            if (action !== 'explain' && action !== 'counter-prompt' && guardProtectedGuide('Guide is protected — click + New to write and edit your own text.')) {
                 return;
             }
 
@@ -8804,11 +8779,7 @@ Do not wrap the JSON output in markdown formatting (do not include \`\`\`json or
         }
 
         function openSavedCommandsSettings() {
-            if (editorAiDropdown) {
-                editorAiDropdown.classList.remove('open');
-                if (editorAiMenu) editorAiMenu.classList.remove('show');
-                if (editorAiBtn) editorAiBtn.setAttribute('aria-expanded', 'false');
-            }
+            closeEditorAiDropdown();
             if (typeof closeAllMobileSheets === 'function') closeAllMobileSheets();
             if (settingsToggle) settingsToggle.click();
             setTimeout(() => {
@@ -9376,11 +9347,7 @@ Do not wrap the JSON output in markdown formatting (do not include \`\`\`json or
         if (previewCopyBtn && previewCopyMenu) {
             previewCopyBtn.onclick = (e) => {
                 e.stopPropagation();
-                if (editorAiDropdown) {
-                    editorAiDropdown.classList.remove('open');
-                    if (editorAiMenu) editorAiMenu.classList.remove('show');
-                    if (editorAiBtn) editorAiBtn.setAttribute('aria-expanded', 'false');
-                }
+                closeEditorAiDropdown();
                 const isShown = previewCopyMenu.classList.toggle('show');
                 if (previewCopyDropdown) previewCopyDropdown.classList.toggle('open', isShown);
                 previewCopyBtn.setAttribute('aria-expanded', isShown ? 'true' : 'false');
@@ -10031,9 +9998,7 @@ Do not wrap the JSON output in markdown formatting (do not include \`\`\`json or
                 if (typeof toggleEditorCaseMenu === 'function') toggleEditorCaseMenu(false);
             }
             if (editorAiDropdown && !editorAiDropdown.contains(e.target)) {
-                if (editorAiMenu) editorAiMenu.classList.remove('show');
-                editorAiDropdown.classList.remove('open');
-                if (editorAiBtn) editorAiBtn.setAttribute('aria-expanded', 'false');
+                closeEditorAiDropdown();
             }
         });
 

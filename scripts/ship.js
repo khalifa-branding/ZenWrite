@@ -8,6 +8,8 @@
  */
 
 const { execFileSync, spawnSync } = require('child_process');
+const crypto = require('crypto');
+const fs = require('fs');
 const path = require('path');
 const readline = require('readline');
 
@@ -525,6 +527,36 @@ async function deployViaGitHubPages(headSha, remoteName = 'origin') {
  * @param {ShipOptions} opts
  * @returns {Promise<ShipResult>}
  */
+/**
+ * Verifies that `index.html` and `web-editor/editor.html` are byte-for-byte identical.
+ * @param {string} [rootDir]
+ * @returns {{ ok: boolean, hash?: string, indexHash?: string, mirrorHash?: string, reason?: string }}
+ */
+function checkWebEditorMirror(rootDir = process.cwd()) {
+    const indexPath = path.join(rootDir, 'index.html');
+    const mirrorPath = path.join(rootDir, 'web-editor', 'editor.html');
+
+    if (!fs.existsSync(indexPath)) {
+        return { ok: false, reason: `Missing source file: ${indexPath}` };
+    }
+    if (!fs.existsSync(mirrorPath)) {
+        return { ok: false, reason: `Missing mirror file: ${mirrorPath}` };
+    }
+
+    const indexHash = crypto.createHash('sha256').update(fs.readFileSync(indexPath)).digest('hex');
+    const mirrorHash = crypto.createHash('sha256').update(fs.readFileSync(mirrorPath)).digest('hex');
+
+    if (indexHash !== mirrorHash) {
+        return {
+            ok: false,
+            indexHash,
+            mirrorHash,
+            reason: `index.html (${indexHash.slice(0, 12)}) and web-editor/editor.html (${mirrorHash.slice(0, 12)}) are out of sync. Copy index.html to web-editor/editor.html before shipping.`
+        };
+    }
+    return { ok: true, hash: indexHash };
+}
+
 async function runShip(opts) {
     if (opts.help) {
         printHelp();
@@ -541,6 +573,11 @@ async function runShip(opts) {
     const branch = runCmd('git', ['branch', '--show-current'], 'Git Branch').stdout;
     if (!branch) {
         abortStep('Git Branch', 'Detached HEAD detected. Checkout a named branch before pushing.');
+    }
+
+    const mirrorCheck = checkWebEditorMirror();
+    if (!mirrorCheck.ok) {
+        abortStep('Web Editor Mirror Check', mirrorCheck.reason);
     }
 
     const upstreamRes = runCmd('git', ['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}'], 'Git Upstream', { allowFailure: true });
@@ -677,5 +714,6 @@ module.exports = {
     inferScope,
     generateDeterministicCommitMessage,
     parseGitHubRepoFromRemote,
+    checkWebEditorMirror,
     runShip
 };

@@ -177,9 +177,56 @@ function hideModal() {
 }
 
 // Word-based diff generator for simple DOM rendering
+function isErrorResponse(text) {
+  return typeof text === "string" && (text.startsWith("Error:") || text.startsWith("AI Generation Error:"));
+}
+
+function setModalView(mode) {
+  const loading = document.getElementById("zenwrite-loading");
+  const custom = document.getElementById("zenwrite-custom-prompt");
+  const diff = document.getElementById("zenwrite-diff-container");
+  const footer = document.getElementById("zenwrite-footer-actions");
+  if (loading) loading.style.display = mode === "loading" ? "block" : "none";
+  if (custom) custom.style.display = mode === "custom" ? "block" : "none";
+  if (diff) diff.style.display = mode === "diff" ? "block" : "none";
+  if (footer) footer.style.display = mode === "diff" ? "flex" : "none";
+}
+
+function updateContextBadge(text) {
+  const badge = document.getElementById("zenwrite-context-badge");
+  if (!badge || !text) return;
+  const sense = ContentSense.analyze(text);
+  if (sense.hasSecrets) {
+    badge.style.color = "#EF4444";
+    badge.style.borderColor = "rgba(239, 68, 68, 0.3)";
+    badge.style.background = "rgba(239, 68, 68, 0.15)";
+    badge.textContent = `${sense.label} (⚠️ Secrets)`;
+  } else {
+    badge.style.color = "#A78BFA";
+    badge.style.borderColor = "rgba(139, 92, 246, 0.3)";
+    badge.style.background = "rgba(139, 92, 246, 0.15)";
+    badge.textContent = sense.label;
+  }
+}
+
+function bindCopyButton(textToCopy) {
+  const copyBtn = document.getElementById("zenwrite-btn-copy");
+  if (!copyBtn) return;
+  copyBtn.style.display = "block";
+  copyBtn.onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(textToCopy);
+      copyBtn.textContent = "Copied!";
+      setTimeout(() => { copyBtn.textContent = "Copy"; }, 2000);
+    } catch (err) {
+      console.error("Failed to copy:", err);
+    }
+  };
+}
+
 function generateDiffHtml(original, proposed) {
-  if (proposed.startsWith("Error:") || proposed.startsWith("AI Generation Error:")) {
-    return `<div style="color: #EF4444; font-weight: 500;">${proposed}</div>`;
+  if (isErrorResponse(proposed)) {
+    return `<div style="color: #EF4444; font-weight: 500;">${escapeHtml(proposed)}</div>`;
   }
   
   const origWords = original.split(/\s+/);
@@ -230,10 +277,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
   if (message.type === "TRIGGER_AI_ACTION") {
     showModal();
-    document.getElementById("zenwrite-loading").style.display = "block";
-    document.getElementById("zenwrite-custom-prompt").style.display = "none";
-    document.getElementById("zenwrite-diff-container").style.display = "none";
-    document.getElementById("zenwrite-footer-actions").style.display = "none";
+    setModalView("loading");
 
     const fullContext = getFullContext();
     safeContentSendMessage({
@@ -245,40 +289,16 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return;
   }
 
-  const updateBadge = (text) => {
-    const badge = document.getElementById("zenwrite-context-badge");
-    if (badge && text) {
-      const sense = ContentSense.analyze(text);
-      badge.textContent = sense.label;
-      if (sense.hasSecrets) {
-        badge.style.color = '#EF4444';
-        badge.style.borderColor = 'rgba(239, 68, 68, 0.3)';
-        badge.style.background = 'rgba(239, 68, 68, 0.15)';
-        badge.textContent = `${sense.label} (⚠️ Secrets)`;
-      } else {
-        badge.style.color = '#A78BFA';
-        badge.style.borderColor = 'rgba(139, 92, 246, 0.3)';
-        badge.style.background = 'rgba(139, 92, 246, 0.15)';
-      }
-    }
-  };
-
   if (message.type === "SHOW_LOADING") {
     showModal();
-    updateBadge(message.text || "");
-    document.getElementById("zenwrite-loading").style.display = "block";
-    document.getElementById("zenwrite-custom-prompt").style.display = "none";
-    document.getElementById("zenwrite-diff-container").style.display = "none";
-    document.getElementById("zenwrite-footer-actions").style.display = "none";
-  } 
-  
+    updateContextBadge(message.text || "");
+    setModalView("loading");
+  }
+
   else if (message.type === "GET_CUSTOM_PROMPT") {
     showModal();
-    updateBadge(message.selectionText || "");
-    document.getElementById("zenwrite-loading").style.display = "none";
-    document.getElementById("zenwrite-custom-prompt").style.display = "block";
-    document.getElementById("zenwrite-diff-container").style.display = "none";
-    document.getElementById("zenwrite-footer-actions").style.display = "none";
+    updateContextBadge(message.selectionText || "");
+    setModalView("custom");
 
     const input = document.getElementById("zenwrite-custom-input");
     input.value = "";
@@ -289,8 +309,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       const instruction = input.value.trim();
       if (!instruction) return;
 
-      document.getElementById("zenwrite-custom-prompt").style.display = "none";
-      document.getElementById("zenwrite-loading").style.display = "block";
+      setModalView("loading");
 
       safeContentSendMessage({
         type: "RUN_CUSTOM_PROMPT_API",
@@ -299,15 +318,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         fullContext: getFullContext()
       });
     };
-  } 
-  
+  }
+
   else if (message.type === "SHOW_DIFF") {
     showModal();
-    updateBadge(message.originalText || "");
-    document.getElementById("zenwrite-loading").style.display = "none";
-    document.getElementById("zenwrite-custom-prompt").style.display = "none";
-    document.getElementById("zenwrite-diff-container").style.display = "block";
-    document.getElementById("zenwrite-footer-actions").style.display = "flex";
+    updateContextBadge(message.originalText || "");
+    setModalView("diff");
 
     const diffContent = document.getElementById("zenwrite-diff-content");
     diffContent.innerHTML = generateDiffHtml(message.originalText, message.proposedText);
@@ -315,57 +331,30 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     // Bind Copy and Accept buttons
     const acceptBtn = document.getElementById("zenwrite-btn-accept");
     const copyBtn = document.getElementById("zenwrite-btn-copy");
-    
-    if (copyBtn) {
-      copyBtn.onclick = async () => {
-        try {
-          await navigator.clipboard.writeText(message.proposedText);
-          copyBtn.textContent = "Copied!";
-          setTimeout(() => { copyBtn.textContent = "Copy"; }, 2000);
-        } catch (err) {
-          console.error("Failed to copy:", err);
-        }
-      };
-    }
-    
-    if (message.proposedText.startsWith("Error:") || message.proposedText.startsWith("AI Generation Error:")) {
+
+    if (isErrorResponse(message.proposedText)) {
       acceptBtn.style.display = "none";
       if (copyBtn) copyBtn.style.display = "none";
     } else {
+      bindCopyButton(message.proposedText);
       acceptBtn.style.display = "block";
-      if (copyBtn) copyBtn.style.display = "block";
       acceptBtn.onclick = () => {
         replaceTextOnWebpage(message.originalText, message.proposedText);
         hideModal();
       };
     }
   }
-  
+
   else if (message.type === "SHOW_EXPLANATION") {
     showModal();
-    document.getElementById("zenwrite-loading").style.display = "none";
-    document.getElementById("zenwrite-custom-prompt").style.display = "none";
-    document.getElementById("zenwrite-diff-container").style.display = "block";
-    document.getElementById("zenwrite-footer-actions").style.display = "flex";
+    setModalView("diff");
 
     const acceptBtn = document.getElementById("zenwrite-btn-accept");
     if (acceptBtn) {
       acceptBtn.style.display = "none";
     }
 
-    const copyBtn = document.getElementById("zenwrite-btn-copy");
-    if (copyBtn) {
-      copyBtn.style.display = "block";
-      copyBtn.onclick = async () => {
-        try {
-          await navigator.clipboard.writeText(message.explanation);
-          copyBtn.textContent = "Copied!";
-          setTimeout(() => { copyBtn.textContent = "Copy"; }, 2000);
-        } catch (err) {
-          console.error("Failed to copy:", err);
-        }
-      };
-    }
+    bindCopyButton(message.explanation);
 
     const diffContent = document.getElementById("zenwrite-diff-content");
     diffContent.innerHTML = `
