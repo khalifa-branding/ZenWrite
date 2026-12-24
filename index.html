@@ -2710,7 +2710,15 @@
             width: 100%;
         }
 
-        .context-item:hover {
+        .context-item.accent-item {
+            color: var(--accent-color);
+            font-weight: 600;
+        }
+
+        .context-item:hover,
+        .context-item:focus-visible,
+        .context-item.accent-item:hover,
+        .context-item.accent-item:focus-visible {
             background-color: var(--accent-color);
             color: var(--accent-text);
         }
@@ -4571,9 +4579,9 @@
     <div class="custom-context-menu" id="customContextMenu" role="menu" aria-label="Context AI Actions" tabindex="-1">
         <div class="context-header" id="contextSelectionInfo" role="presentation">Target: None</div>
         <div class="dropdown-section-title" role="presentation" style="padding: 4px 8px 2px;">Prompt Studio & Transform</div>
-        <button class="context-item" data-action="agent-prompt" role="menuitem" tabindex="-1" style="color: var(--accent-color); font-weight: 600;"><i class="ti ti-terminal-2" aria-hidden="true"></i> Agent Prompt</button>
-        <button class="context-item" data-action="perfect-prompt" role="menuitem" tabindex="-1" style="color: var(--accent-color); font-weight: 600;"><i class="ti ti-wand" aria-hidden="true"></i> 5-Part Master Prompt</button>
-        <button class="context-item" data-action="counter-prompt" role="menuitem" tabindex="-1" style="color: var(--accent-color); font-weight: 600;"><i class="ti ti-robot" aria-hidden="true"></i> Agent Counter-Prompt</button>
+        <button class="context-item accent-item" data-action="agent-prompt" role="menuitem" tabindex="-1"><i class="ti ti-terminal-2" aria-hidden="true"></i> Agent Prompt</button>
+        <button class="context-item accent-item" data-action="perfect-prompt" role="menuitem" tabindex="-1"><i class="ti ti-wand" aria-hidden="true"></i> 5-Part Master Prompt</button>
+        <button class="context-item accent-item" data-action="counter-prompt" role="menuitem" tabindex="-1"><i class="ti ti-robot" aria-hidden="true"></i> Agent Counter-Prompt</button>
         <button class="context-item" data-action="grammar" role="menuitem" tabindex="-1"><i class="ti ti-checks" aria-hidden="true"></i> Correct Grammar</button>
         <button class="context-item" data-action="rephrase" role="menuitem" tabindex="-1"><i class="ti ti-refresh" aria-hidden="true"></i> Rephrase Text</button>
         <button class="context-item" data-action="concise" role="menuitem" tabindex="-1"><i class="ti ti-scissors" aria-hidden="true"></i> Make Shorter</button>
@@ -9254,7 +9262,7 @@ Do not wrap the JSON output in markdown formatting (do not include \`\`\`json or
         // Register Service Worker with instant update check
         if ('serviceWorker' in navigator) {
             window.addEventListener('load', () => {
-                navigator.serviceWorker.register('./sw.js?v=2.8.24', { updateViaCache: 'none' })
+                navigator.serviceWorker.register('./sw.js?v=2.8.25', { updateViaCache: 'none' })
                     .then((reg) => {
                         console.log('[ZenWrite PWA] Service Worker registered with scope:', reg.scope);
                         reg.update(); // Check for fresh worker immediately
