@@ -2725,6 +2725,15 @@
             margin: 4px 0;
         }
 
+        /* Mobile Pull-to-Refresh Indicator (hidden on desktop) */
+        .mobile-ptr-indicator {
+            display: none;
+        }
+
+        @keyframes ptrSpin {
+            to { transform: rotate(360deg); }
+        }
+
         /* Mobile Backdrop Overlay */
         .mobile-backdrop {
             display: none;
@@ -3658,12 +3667,59 @@
                 padding: 18px 16px !important;
                 font-size: 16px !important;
                 line-height: 1.65 !important;
+                overscroll-behavior-y: contain;
             }
 
             .preview-content {
                 padding: 20px 16px !important;
                 font-size: 1.05rem !important;
                 line-height: 1.7 !important;
+                overscroll-behavior-y: contain;
+            }
+
+            .mobile-ptr-indicator {
+                display: inline-flex;
+                align-items: center;
+                gap: 8px;
+                position: absolute;
+                top: 0;
+                left: 50%;
+                z-index: 45;
+                pointer-events: none;
+                background: var(--bg-secondary);
+                color: var(--text-secondary);
+                border: 1px solid var(--border-color);
+                border-radius: 999px;
+                padding: 7px 14px;
+                font-family: 'Outfit', sans-serif;
+                font-size: 0.78rem;
+                font-weight: 600;
+                box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
+                opacity: 0;
+                transform: translate3d(-50%, -56px, 0);
+                will-change: transform, opacity;
+            }
+
+            .mobile-ptr-indicator.ready {
+                border-color: var(--accent-color);
+                color: var(--text-primary);
+            }
+
+            .mobile-ptr-indicator.ready .mobile-ptr-icon {
+                color: var(--accent-color);
+            }
+
+            .mobile-ptr-indicator.settling {
+                transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1), opacity 200ms ease;
+            }
+
+            .mobile-ptr-indicator.refreshing .mobile-ptr-icon {
+                color: var(--accent-color);
+                animation: ptrSpin 0.8s linear infinite;
+            }
+
+            .editor-container .pane.ptr-settling {
+                transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
             }
 
             /* Fixed 4-Button Bottom Dock (Zero Horizontal Scrolling) */
@@ -3981,6 +4037,11 @@
 
         <!-- Editor & Preview Panel -->
         <div class="editor-container">
+            <!-- Mobile Pull-to-Refresh Indicator -->
+            <div class="mobile-ptr-indicator" id="mobilePtrIndicator" role="status" aria-live="polite" aria-hidden="true">
+                <i class="ti ti-refresh mobile-ptr-icon" id="mobilePtrIcon" aria-hidden="true"></i>
+                <span id="mobilePtrLabel">Pull to refresh</span>
+            </div>
             <!-- Editor Pane -->
             <section class="pane" id="editorPane">
                 <div class="pane-header">
@@ -9193,7 +9254,7 @@ Do not wrap the JSON output in markdown formatting (do not include \`\`\`json or
         // Register Service Worker with instant update check
         if ('serviceWorker' in navigator) {
             window.addEventListener('load', () => {
-                navigator.serviceWorker.register('./sw.js?v=2.8.23', { updateViaCache: 'none' })
+                navigator.serviceWorker.register('./sw.js?v=2.8.24', { updateViaCache: 'none' })
                     .then((reg) => {
                         console.log('[ZenWrite PWA] Service Worker registered with scope:', reg.scope);
                         reg.update(); // Check for fresh worker immediately
@@ -10068,9 +10129,270 @@ Do not wrap the JSON output in markdown formatting (do not include \`\`\`json or
         setupThoughtsAccordion('aiThoughtsToggle', 'aiThoughtsBody');
         setupThoughtsAccordion('promptThoughtsToggle', 'promptThoughtsBody');
 
+        // Mobile Pull-to-Refresh Gesture Controller
+        (function setupMobilePullToRefresh() {
+            const container = document.querySelector('.editor-container');
+            const indicator = document.getElementById('mobilePtrIndicator');
+            const icon = document.getElementById('mobilePtrIcon');
+            const label = document.getElementById('mobilePtrLabel');
+            if (!container || !indicator || !icon || !label) return;
+
+            const PTR_DEADZONE = 8;
+            const PTR_DAMPING = 0.48;
+            const PTR_THRESHOLD = 68;
+            const PTR_MAX_PULL = 96;
+            const PTR_MIN_SPINNER_MS = 320;
+            const PTR_SW_TIMEOUT_MS = 1500;
+
+            let ptrTracking = false;
+            let ptrPulling = false;
+            let ptrRefreshing = false;
+            let ptrThresholdCrossed = false;
+            let ptrStartX = 0;
+            let ptrStartY = 0;
+            let ptrDistance = 0;
+
+            function getActiveMobileScrollContainer() {
+                return container.classList.contains('mobile-preview-active') ? previewContent : editorTextarea;
+            }
+
+            function getActiveMobilePane() {
+                return container.classList.contains('mobile-preview-active') ? previewPane : editorPane;
+            }
+
+            function isMobilePtrBlocked() {
+                if (window.innerWidth > 768 || ptrRefreshing) return true;
+                if (activeModalEl && activeModalEl.style.display !== 'none') return true;
+                if (sidebar && !sidebar.classList.contains('hidden')) return true;
+                if ((aiDrawer && !aiDrawer.classList.contains('hidden')) || (proofreaderDrawer && !proofreaderDrawer.classList.contains('hidden'))) return true;
+                if (document.querySelector('.mobile-action-sheet.active')) return true;
+                return false;
+            }
+
+            function resetPtrVisuals() {
+                const pane = getActiveMobilePane();
+                indicator.classList.remove('ready', 'refreshing');
+                indicator.classList.add('settling');
+                indicator.style.transform = 'translate3d(-50%, -56px, 0)';
+                indicator.style.opacity = '0';
+                indicator.setAttribute('aria-hidden', 'true');
+                icon.style.transform = '';
+                label.textContent = 'Pull to refresh';
+                if (pane) {
+                    pane.classList.add('ptr-settling');
+                    pane.style.transform = 'translate3d(0, 0, 0)';
+                    setTimeout(() => {
+                        if (!ptrPulling && !ptrRefreshing) {
+                            pane.style.transform = '';
+                            pane.classList.remove('ptr-settling');
+                        }
+                    }, 260);
+                }
+                ptrDistance = 0;
+                ptrThresholdCrossed = false;
+            }
+
+            function reloadLocalStateSafely() {
+                try {
+                    const savedDocs = localStorage.getItem('zw_documents');
+                    if (savedDocs) {
+                        const parsed = JSON.parse(savedDocs);
+                        if (Array.isArray(parsed)) {
+                            documents = parsed;
+                        }
+                    }
+                } catch (err) {
+                    console.warn('[ZenWrite PTR] Could not re-read saved documents:', err);
+                }
+                if (typeof ensureWelcomeGuideDocument === 'function') {
+                    ensureWelcomeGuideDocument();
+                }
+                const targetDoc = documents.find(d => d.id === activeDocId) || documents[0];
+                if (targetDoc) {
+                    activeDocId = targetDoc.id;
+                    const locked = isProtectedGuideDoc(targetDoc);
+                    if (activeDocTitle) {
+                        activeDocTitle.value = targetDoc.title;
+                        activeDocTitle.readOnly = locked;
+                    }
+                    if (editorTextarea) {
+                        editorTextarea.value = targetDoc.content;
+                        editorTextarea.readOnly = locked;
+                    }
+                }
+                if (typeof loadSavedCommands === 'function') loadSavedCommands();
+                if (typeof renderEditor === 'function') renderEditor();
+                if (typeof renderDocList === 'function') renderDocList();
+                if (typeof renderSavedCommandsUI === 'function') renderSavedCommandsUI();
+                if (typeof updateUIState === 'function') updateUIState();
+            }
+
+            async function runMobilePullRefresh() {
+                ptrRefreshing = true;
+                const startedAt = Date.now();
+                const pane = getActiveMobilePane();
+
+                if (pane) {
+                    pane.classList.add('ptr-settling');
+                    pane.style.transform = 'translate3d(0, 0, 0)';
+                }
+                indicator.classList.remove('ready');
+                indicator.classList.add('settling', 'refreshing');
+                indicator.style.transform = 'translate3d(-50%, 12px, 0)';
+                indicator.style.opacity = '1';
+                indicator.setAttribute('aria-hidden', 'false');
+                icon.style.transform = '';
+                label.textContent = 'Refreshing...';
+
+                // Flush active edits before any reload check so zero keystrokes are lost
+                const currentDoc = documents.find(d => d.id === activeDocId);
+                if (currentDoc && editorTextarea && !isProtectedGuideDoc(currentDoc)) {
+                    currentDoc.content = editorTextarea.value;
+                    if (activeDocTitle) currentDoc.title = activeDocTitle.value || 'Untitled Document';
+                    currentDoc.updatedAt = Date.now();
+                }
+                if (typeof saveToLocalStorage === 'function') saveToLocalStorage();
+                try {
+                    sessionStorage.setItem('zw_ptr_active_doc', activeDocId || '');
+                } catch (err) {}
+
+                let shouldReload = false;
+                if ('serviceWorker' in navigator && navigator.onLine) {
+                    try {
+                        const reg = await Promise.race([
+                            navigator.serviceWorker.getRegistration(),
+                            new Promise(resolve => setTimeout(() => resolve(null), PTR_SW_TIMEOUT_MS))
+                        ]);
+                        if (reg) {
+                            await Promise.race([
+                                reg.update().catch(() => {}),
+                                new Promise(resolve => setTimeout(resolve, PTR_SW_TIMEOUT_MS))
+                            ]);
+                            if (reg.waiting || reg.installing) {
+                                shouldReload = true;
+                            }
+                        }
+                    } catch (err) {}
+                }
+
+                if (shouldReload) {
+                    window.location.reload();
+                    return;
+                }
+
+                reloadLocalStateSafely();
+                const remaining = Math.max(0, PTR_MIN_SPINNER_MS - (Date.now() - startedAt));
+                if (remaining > 0) {
+                    await new Promise(resolve => setTimeout(resolve, remaining));
+                }
+
+                ptrRefreshing = false;
+                resetPtrVisuals();
+                if (typeof showUndoToast === 'function') {
+                    showUndoToast(navigator.onLine ? 'Refreshed — up to date' : 'Refreshed (offline)');
+                }
+            }
+
+            container.addEventListener('touchstart', (e) => {
+                if (!e.touches || e.touches.length !== 1 || isMobilePtrBlocked()) {
+                    ptrTracking = false;
+                    return;
+                }
+                const scroller = getActiveMobileScrollContainer();
+                if (!scroller || scroller.scrollTop > 0) {
+                    ptrTracking = false;
+                    return;
+                }
+                ptrStartX = e.touches[0].clientX;
+                ptrStartY = e.touches[0].clientY;
+                ptrTracking = true;
+                ptrPulling = false;
+                ptrThresholdCrossed = false;
+                ptrDistance = 0;
+            }, { passive: true });
+
+            container.addEventListener('touchmove', (e) => {
+                if (!ptrTracking || !e.touches || e.touches.length !== 1) {
+                    ptrTracking = false;
+                    return;
+                }
+                const scroller = getActiveMobileScrollContainer();
+                if (!ptrPulling && (!scroller || scroller.scrollTop > 0)) {
+                    ptrTracking = false;
+                    return;
+                }
+                const dx = e.touches[0].clientX - ptrStartX;
+                const dy = e.touches[0].clientY - ptrStartY;
+
+                if (!ptrPulling) {
+                    if (dy <= 0 || Math.abs(dx) > Math.abs(dy)) {
+                        ptrTracking = false;
+                        return;
+                    }
+                    if (dy < PTR_DEADZONE) return;
+                    ptrPulling = true;
+                    indicator.classList.remove('settling', 'refreshing');
+                    indicator.setAttribute('aria-hidden', 'false');
+                    const pane = getActiveMobilePane();
+                    if (pane) pane.classList.remove('ptr-settling');
+                }
+
+                e.preventDefault();
+                const damped = Math.min(PTR_MAX_PULL, (dy - PTR_DEADZONE) * PTR_DAMPING);
+                const progress = Math.min(1, damped / PTR_THRESHOLD);
+                ptrDistance = damped;
+
+                indicator.style.transform = `translate3d(-50%, ${Math.round(damped - 44)}px, 0)`;
+                indicator.style.opacity = String(Math.min(1, damped / 32));
+                icon.style.transform = `rotate(${Math.round(progress * 180)}deg)`;
+
+                const pane = getActiveMobilePane();
+                if (pane) {
+                    pane.style.transform = `translate3d(0, ${Math.round(Math.min(28, damped * 0.3))}px, 0)`;
+                }
+
+                const ready = damped >= PTR_THRESHOLD;
+                indicator.classList.toggle('ready', ready);
+                label.textContent = ready ? 'Release to refresh' : 'Pull to refresh';
+                if (ready && !ptrThresholdCrossed) {
+                    ptrThresholdCrossed = true;
+                    if (navigator.vibrate) navigator.vibrate(12);
+                } else if (!ready) {
+                    ptrThresholdCrossed = false;
+                }
+            }, { passive: false });
+
+            function finishTouch(cancelled) {
+                if (!ptrPulling) {
+                    ptrTracking = false;
+                    return;
+                }
+                const shouldRefresh = !cancelled && ptrDistance >= PTR_THRESHOLD;
+                ptrTracking = false;
+                ptrPulling = false;
+                if (shouldRefresh) {
+                    runMobilePullRefresh();
+                } else {
+                    resetPtrVisuals();
+                }
+            }
+
+            container.addEventListener('touchend', () => finishTouch(false), { passive: true });
+            container.addEventListener('touchcancel', () => finishTouch(true), { passive: true });
+        })();
+
         // Initialize App
         window.onload = () => {
             loadFromLocalStorage();
+            try {
+                const ptrDocId = sessionStorage.getItem('zw_ptr_active_doc');
+                if (ptrDocId) {
+                    sessionStorage.removeItem('zw_ptr_active_doc');
+                    if (documents.some(d => d.id === ptrDocId)) {
+                        setActiveDocument(ptrDocId);
+                    }
+                }
+            } catch (err) {}
             if (sidebar) sidebar.classList.add('hidden');
             if (menuToggle) menuToggle.setAttribute('aria-expanded', 'false');
             if (window.innerWidth <= 768) {
