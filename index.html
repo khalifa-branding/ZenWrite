@@ -6020,32 +6020,6 @@ Works natively across **Antigravity**, **WhatsApp Desktop**, **Microsoft Teams**
             return [...new Set(rawKeys)];
         }
 
-        async function fetchLiveGeminiModels(key) {
-            if (!key) return discoveredActiveModels;
-            try {
-                const resp = await fetch('https://generativelanguage.googleapis.com/v1beta/models', {
-                    headers: { 'x-goog-api-key': key }
-                });
-                if (resp.ok) {
-                    const data = await resp.json();
-                    if (data.models && Array.isArray(data.models)) {
-                        const valid = data.models
-                            .filter(m => m.supportedGenerationMethods && m.supportedGenerationMethods.includes('generateContent'))
-                            .map(m => m.name.replace(/^models\//, ''))
-                            .filter(name => !name.includes('embedding') && !name.includes('aqa') && !name.includes('imagen') && !name.includes('tts') && !isDeprecatedGeminiModel(name));
-                        
-                        if (valid.length > 0) {
-                            discoveredActiveModels = [...new Set([...ACTIVE_GEMINI_MODELS, ...valid])];
-                            return discoveredActiveModels;
-                        }
-                    }
-                }
-            } catch (e) {
-                console.warn('[ZenWrite AI] Could not query live models endpoint', e);
-            }
-            return discoveredActiveModels;
-        }
-
         // --- Call Gemini API with Multi-Key & Multi-Model Smart Failover ---
         async function runGeminiAI(promptInstruction, textContent, fullText = '') {
             const keys = getAvailableApiKeys();
@@ -7034,69 +7008,13 @@ Do not wrap the JSON output in markdown formatting (do not include \`\`\`json or
             }
         });
 
-        // Context Menu Items Click Handler
-        customContextMenu.querySelectorAll('.context-item').forEach(btn => {
-            btn.onclick = async (e) => {
+        // Context Menu Items Click Handler (delegates to unified AI action runner)
+        customContextMenu.querySelectorAll('.context-item[data-action]').forEach(btn => {
+            btn.onclick = (e) => {
                 e.stopPropagation();
                 customContextMenu.style.display = 'none';
-                
                 const action = btn.getAttribute('data-action');
-                let promptInstruction = '';
-
-                if (action === 'agent-prompt') {
-                    promptInstruction = getAgentPromptInstruction();
-                } else if (action === 'perfect-prompt') {
-                    promptInstruction = 'You are a world-class Prompt Engineer and AI Alignment Specialist. Analyze and transform the following rough idea, draft task, or user prompt into an exquisitely engineered, production-ready master prompt structured with: 1) # PERSONA & ROLE, 2) # TASK OBJECTIVE, 3) # CONTEXT & BACKGROUND, 4) # SPECIFIC RULES & CONSTRAINTS, and 5) # EXPECTED OUTPUT FORMAT. Use bracket placeholders like [Insert Text Here] for dynamic parameters. Return ONLY the perfected master prompt ready to use without conversational filler or triple backtick wraps.';
-                } else if (action === 'counter-prompt') {
-                    launchCounterPromptStudio(selectedText || editorTextarea.value.trim());
-                    return;
-                } else if (action === 'grammar') {
-                    promptInstruction = 'Proofread and correct the spelling, grammar, and sentence structure of the text. Keep all styling intact. Return ONLY the updated corrected text without any extra text or quotes.';
-                } else if (action === 'rephrase') {
-                    promptInstruction = 'Rewrite and polish the target text to elevate its professional quality, clarity, and stylistic flow. Elevate vocabulary, eliminate passive voice, and remove wordiness while retaining all core semantic meanings, variables, and technical terms. Preserve all structural formatting, such as lists, headings, code blocks, and markdown syntax. Ensure the output reads elegantly and naturally. Return ONLY the polished, rewritten text. Do not wrap the output in quotes. Do not include any explanations.';
-                } else if (action === 'concise') {
-                    promptInstruction = 'Make the text more concise and direct. Keep formatting. Return ONLY the direct concise text.';
-                } else if (action === 'shorter') {
-                    promptInstruction = 'Rewrite the text to make it significantly shorter and more concise, keeping only the absolute core message. Return ONLY the shortened text without explanations.';
-                } else if (action === 'expand') {
-                    promptInstruction = 'Expand and elaborate on the text by adding descriptive depth and context. Return ONLY the expanded text with markdown intact.';
-                }
-
-                if (action === 'explain') {
-                    // Explainer logic inside drawer
-                    customContextMenu.style.display = 'none';
-                    aiPrompt.parentElement.style.display = 'none';
-                    aiDraftBtn.style.display = 'none';
-                    const titleEl = document.getElementById('aiDrawerTitle');
-                    if (titleEl) titleEl.innerHTML = '<i class="ti ti-info-circle"></i> AI Explainer';
-                    setAiThoughtsText('');
-                    const targetEl = aiOutputContent || aiOutputBox;
-                    targetEl.innerHTML = '<div class="loading-pulse"><div class="pulse-dot"></div><div class="pulse-dot"></div><div class="pulse-dot"></div></div><p style="text-align: center; color: var(--text-secondary); margin-top: 8px;">Consulting Gemini AI...</p>';
-                    aiDrawer.classList.remove('hidden');
-                    if (typeof setAiDrawerTab === 'function') setAiDrawerTab('assist');
-                    if (typeof updateUIState === 'function') updateUIState();
-                    
-                    const explanationPrompt = "Explain the following text or concept in a concise, informative manner. Focus on definitions, background context, and clear explanations. Keep it under 150 words.";
-                    const response = await runGeminiAI(explanationPrompt, selectedText);
-                    if (response) {
-                        showAIExplanation(selectedText, response);
-                    } else {
-                        resetAIDrawerToDrafting();
-                    }
-                    return;
-                }
-
-                // Show loading modal/overlay
-                diffContent.innerHTML = '<div class="loading-pulse"><div class="pulse-dot"></div><div class="pulse-dot"></div><div class="pulse-dot"></div></div><p style="text-align: center; color: var(--text-secondary); margin-top: 8px;">Consulting Gemini AI...</p>';
-                openModal(diffModalOverlay, rejectDiffBtn);
-
-                const response = await runGeminiAI(promptInstruction, selectedText, editorTextarea.value);
-                if (response) {
-                    proposedText = response;
-                    diffContent.innerHTML = renderDiff(selectedText, proposedText);
-                } else {
-                    closeModal(diffModalOverlay);
-                }
+                if (action) runUnifiedAIAction(action);
             };
         });
 
@@ -8180,7 +8098,7 @@ Do not wrap the JSON output in markdown formatting (do not include \`\`\`json or
                                   (isModCheck && ['x', 'v', 'z', 'y', 'b', 'i'].includes((e.key || '').toLowerCase()));
                 if (isEditKey) {
                     e.preventDefault();
-                    if (typeof showUndoToast === 'function') showUndoToast('Guide is protected — click + New to start writing.');
+                    guardProtectedGuide();
                     return;
                 }
             }
